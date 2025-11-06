@@ -1,6 +1,6 @@
 {-# LANGUAGE BlockArguments #-}
-{-# LANGUAGE DataKinds      #-}
-{-# LANGUAGE LambdaCase     #-}
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE LambdaCase #-}
 
 module Main where
 
@@ -32,18 +32,17 @@ bookseller = do
   price' <- (seller, price) ~> buyer
 
   -- the buyer decides whether to buy the book or not
-  decision <- buyer `locally` \un -> return $ (un price') < budget
+  decision <- buyer `locally` \un -> return $ un price' < budget
 
   -- if the buyer decides to buy the book, the seller sends the delivery date to the buyer
   cond (buyer, decision) \case
-    True  -> do
-      deliveryDate  <- seller `locally` \un -> return $ deliveryDateOf (un title')
+    True -> do
+      deliveryDate <- seller `locally` \un -> return $ deliveryDateOf (un title')
       deliveryDate' <- (seller, deliveryDate) ~> buyer
 
       buyer `locally` \un -> do
         putStrLn $ "The book will be delivered on " ++ show (un deliveryDate')
         return $ Just (un deliveryDate')
-
     False -> do
       buyer `locally` \_ -> do
         putStrLn "The book's price is out of the budget"
@@ -52,22 +51,23 @@ bookseller = do
 -- `bookseller'` is a simplified version of `bookseller` that utilizes `~~>`
 bookseller' :: Choreo IO (Maybe Day @ "buyer")
 bookseller' = do
-  title <- (buyer, \_ -> do
-               putStrLn "Enter the title of the book to buy"
-               getLine
-           )
-           ~~> seller
+  title <-
+    ( buyer
+      , \_ -> do
+          putStrLn "Enter the title of the book to buy"
+          getLine
+      )
+      ~~> seller
 
   price <- (seller, \un -> return $ priceOf (un title)) ~~> buyer
 
-  cond' (buyer, \un -> return $ (un price) < budget) \case
-    True  -> do
+  cond' (buyer, \un -> return $ un price < budget) \case
+    True -> do
       deliveryDate <- (seller, \un -> return $ deliveryDateOf (un title)) ~~> buyer
 
       buyer `locally` \un -> do
         putStrLn $ "The book will be delivered on " ++ show (un deliveryDate)
         return $ Just (un deliveryDate)
-
     False -> do
       buyer `locally` \_ -> do
         putStrLn "The book's price is out of the budget"
@@ -78,20 +78,22 @@ budget = 100
 
 priceOf :: String -> Int
 priceOf "Types and Programming Languages" = 80
-priceOf "Homotopy Type Theory"            = 120
+priceOf "Homotopy Type Theory" = 120
 
 deliveryDateOf :: String -> Day
 deliveryDateOf "Types and Programming Languages" = fromGregorian 2022 12 19
-deliveryDateOf "Homotopy Type Theory"            = fromGregorian 2023 01 01
+deliveryDateOf "Homotopy Type Theory" = fromGregorian 2023 01 01
 
 main :: IO ()
 main = do
   [loc] <- getArgs
   case loc of
-    "buyer"  -> runChoreography cfg bookseller' "buyer"
+    "buyer" -> runChoreography cfg bookseller' "buyer"
     "seller" -> runChoreography cfg bookseller' "seller"
   return ()
   where
-    cfg = mkHttpConfig [ ("buyer",  ("localhost", 4242))
-                       , ("seller", ("localhost", 4343))
-                       ]
+    cfg =
+      mkHttpConfig
+        [ ("buyer", ("localhost", 4242))
+        , ("seller", ("localhost", 4343))
+        ]

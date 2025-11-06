@@ -1,6 +1,5 @@
 {-# LANGUAGE BlockArguments #-}
-{-# LANGUAGE DataKinds      #-}
-{-# LANGUAGE LambdaCase     #-}
+{-# LANGUAGE DataKinds #-}
 
 module Main where
 
@@ -24,8 +23,10 @@ main = do
   args <- getArgs
   case args of
     [loc] -> void $ runChoreography cfg choreography loc
-    _     -> error "wrong usage: must provide exactly one location"
+    _ -> error "wrong usage: must provide exactly one location"
   where
     -- Step 4: Mapping locations to HTTP ports
-    cfg = mkHttpConfig [ ("alice", ("localhost", 4242))
-                       ]
+    cfg =
+      mkHttpConfig
+        [ ("alice", ("localhost", 4242))
+        ]

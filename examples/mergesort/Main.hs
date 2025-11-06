@@ -112,7 +112,7 @@ main = do
   where
     config =
       mkHttpConfig
-        [ ("primary", ("localhost", 3000)),
-          ("worker1", ("localhost", 4000)),
-          ("worker2", ("localhost", 5000))
+        [ ("primary", ("localhost", 3000))
+        , ("worker1", ("localhost", 4000))
+        , ("worker2", ("localhost", 5000))
         ]

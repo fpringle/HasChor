@@ -1,6 +1,5 @@
 {-# LANGUAGE BlockArguments #-}
 {-# LANGUAGE DataKinds #-}
-{-# LANGUAGE LambdaCase #-}
 
 module Main where
 
@@ -65,13 +64,13 @@ diffieHellman = do
   s1 <-
     alice `locally` \unwrap ->
       let s = unwrap b'' ^ unwrap a `mod` unwrap pa
-       in do
+      in  do
             putStrLn ("alice's shared key: " ++ show s)
             return s
   s2 <-
     bob `locally` \unwrap ->
       let s = unwrap a'' ^ unwrap b `mod` unwrap pb
-       in do
+      in  do
             putStrLn ("bob's shared key: " ++ show s)
             return s
   return (s1, s2)
@@ -86,6 +85,6 @@ main = do
   where
     config =
       mkHttpConfig
-        [ ("alice", ("localhost", 5000)),
-          ("bob", ("localhost", 5001))
+        [ ("alice", ("localhost", 5000))
+        , ("bob", ("localhost", 5001))
         ]

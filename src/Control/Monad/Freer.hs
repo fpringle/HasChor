@@ -1,15 +1,17 @@
--- | This module defines the freer monad `Freer`, which allows manipulating
--- effectful computations algebraically.
+{- | This module defines the freer monad `Freer`, which allows manipulating
+ effectful computations algebraically.
+-}
 module Control.Monad.Freer where
 
 import Control.Monad ((>=>))
 
--- | Freer monads.
---
--- A freer monad @Freer f a@ represents an effectful computation that returns a
--- value of type @a@. The parameter @f :: * -> *@ is a effect signature that
--- defines the effectful operations allowed in the computation. @Freer f a@ is
--- called a freer monad in that it's a `Monad` given any @f@.
+{- | Freer monads.
+
+ A freer monad @Freer f a@ represents an effectful computation that returns a
+ value of type @a@. The parameter @f :: * -> *@ is a effect signature that
+ defines the effectful operations allowed in the computation. @Freer f a@ is
+ called a freer monad in that it's a `Monad` given any @f@.
+-}
 data Freer f a where
   -- | A pure computation.
   Return :: a -> Freer f a

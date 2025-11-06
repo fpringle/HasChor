@@ -9,5 +9,5 @@ quicksort (x : xs) = smaller ++ [x] ++ bigger
 
 main :: IO ()
 main = do
-  x <- pure [6, 1, 3, 8, 4, 2, 5, 7, 9]
+  let x = [6, 1, 3, 8, 4, 2, 5, 7, 9]
   print $ quicksort x

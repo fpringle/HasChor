@@ -33,8 +33,9 @@ type Action = (String, Int)
 
 type Transaction = [Action]
 
--- | `validate` checks if a transaction can be executed while keeping balance >= 0
--- returns if the transaction satisfies the property and the balance after the transaction
+{- | `validate` checks if a transaction can be executed while keeping balance >= 0
+ returns if the transaction satisfies the property and the balance after the transaction
+-}
 validate :: String -> Int -> Transaction -> (Bool, Int)
 validate name balance tx = foldl (\(valid, i) (_, amount) -> (let next = i + amount in (valid && next >= 0, next))) (True, balance) actions
   where
@@ -53,11 +54,12 @@ parse s = tx
       return (target', amount)
     tx = mapMaybe f t
 
--- | `handleTransaction` is a choreography that handles a transaction.
--- Given the current state and a transaction, it will first ask alice and bob to vote,
--- then it will decide whether to commit the transaction or not.
--- If the transaction is committed, it will update the state.
--- Otherwise, it will keep the state unchanged.
+{- | `handleTransaction` is a choreography that handles a transaction.
+ Given the current state and a transaction, it will first ask alice and bob to vote,
+ then it will decide whether to commit the transaction or not.
+ If the transaction is committed, it will update the state.
+ Otherwise, it will keep the state unchanged.
+-}
 handleTransaction :: State -> Transaction @ "coordinator" -> Choreo IO (Bool @ "coordinator", State)
 handleTransaction (aliceBalance, bobBalance) tx = do
   -- Voting Phase

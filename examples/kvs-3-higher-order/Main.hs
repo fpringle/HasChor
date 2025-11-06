@@ -47,7 +47,7 @@ readRequest = do
     parseRequest :: String -> Maybe Request
     parseRequest s =
       let l = words s
-       in case l of
+      in  case l of
             ["GET", k] -> Just (Get k)
             ["PUT", k, v] -> Just (Put k v)
             _ -> Nothing
@@ -62,8 +62,9 @@ handleRequest request stateRef = case request of
     state <- readIORef stateRef
     return (Map.lookup key state)
 
--- | ReplicationStrategy specifies how a request should be handled on possibly replicated servers
--- `a` is a type that represent states across locations
+{- | ReplicationStrategy specifies how a request should be handled on possibly replicated servers
+ `a` is a type that represent states across locations
+-}
 type ReplicationStrategy a =
   Request @ "primary" -> a -> Choreo IO (Response @ "primary")
 
@@ -81,9 +82,9 @@ primaryBackupReplicationStrategy request (primaryStateRef, backupStateRef) = do
   cond (primary, request) \case
     Put _ _ -> do
       request' <- (primary, request) ~> backup
-      ( backup,
-        \unwrap ->
-          handleRequest (unwrap request') (unwrap backupStateRef)
+      ( backup
+        , \unwrap ->
+            handleRequest (unwrap request') (unwrap backupStateRef)
         )
         ~~> primary
       return ()
@@ -94,8 +95,9 @@ primaryBackupReplicationStrategy request (primaryStateRef, backupStateRef) = do
   primary `locally` \unwrap ->
     handleRequest (unwrap request) (unwrap primaryStateRef)
 
--- | `kvs` is a choreography that processes a single request at the client and returns the response.
--- It uses the provided replication strategy to handle the request.
+{- | `kvs` is a choreography that processes a single request at the client and returns the response.
+ It uses the provided replication strategy to handle the request.
+-}
 kvs ::
   forall a.
   Request @ "client" ->
@@ -119,9 +121,9 @@ nullReplicationChoreo = do
   where
     loop :: IORef State @ "primary" -> Choreo IO ()
     loop stateRef = do
-      request <- client `locally` \_ -> readRequest
+      request <- client `locally` const readRequest
       response <- kvs request stateRef nullReplicationStrategy
-      client `locally` \unwrap -> do putStrLn (show (unwrap response))
+      client `locally` \unwrap -> do print (unwrap response)
       loop stateRef
 
 -- | `primaryBackupChoreo` is a choreography that uses `primaryBackupReplicationStrategy`.
@@ -133,7 +135,7 @@ primaryBackupChoreo = do
   where
     loop :: (IORef State @ "primary", IORef State @ "backup") -> Choreo IO ()
     loop stateRefs = do
-      request <- client `locally` \_ -> readRequest
+      request <- client `locally` const readRequest
       response <- kvs request stateRefs primaryBackupReplicationStrategy
       client `locally` \unwrap -> do putStrLn ("> " ++ show (unwrap response))
       loop stateRefs
@@ -150,7 +152,7 @@ main = do
     mainChoreo = primaryBackupChoreo -- or `nullReplicationChoreo`
     config =
       mkHttpConfig
-        [ ("client", ("localhost", 3000)),
-          ("primary", ("localhost", 4000)),
-          ("backup", ("localhost", 5000))
+        [ ("client", ("localhost", 3000))
+        , ("primary", ("localhost", 4000))
+        , ("backup", ("localhost", 5000))
         ]

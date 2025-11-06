@@ -23,11 +23,11 @@ worker2 :: Proxy "worker2"
 worker2 = Proxy
 
 data KaratsubaNums = KaratsubaNums
-  { splitter :: Integer,
-    h1 :: Integer,
-    h2 :: Integer,
-    l1 :: Integer,
-    l2 :: Integer
+  { splitter :: Integer
+  , h1 :: Integer
+  , h2 :: Integer
+  , l1 :: Integer
+  , l2 :: Integer
   }
 
 karatsuba ::

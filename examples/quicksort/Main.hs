@@ -30,10 +30,10 @@ quicksort a b c lst = do
     True -> do
       a `locally` \_ -> pure []
     False -> do
-      smaller <- (a, \unwrap -> let x : xs = unwrap lst in pure [i | i <- xs, i <= x]) ~~> b
+      smaller <- (a, \unwrap -> let { x : xs = unwrap lst } in pure [i | i <- xs, i <= x]) ~~> b
       smaller' <- quicksort b c a smaller
       smaller'' <- (b, smaller') ~> a
-      bigger <- (a, \unwrap -> let x : xs = unwrap lst in pure [i | i <- xs, i > x]) ~~> c
+      bigger <- (a, \unwrap -> let { x : xs = unwrap lst } in pure [i | i <- xs, i > x]) ~~> c
       bigger' <- quicksort c a b bigger
       bigger'' <- (c, bigger') ~> a
       a `locally` \unwrap -> pure $ unwrap smaller'' ++ [head (unwrap lst)] ++ unwrap bigger''

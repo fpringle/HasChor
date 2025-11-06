@@ -12,13 +12,13 @@ buyer = do
   send title "seller"
   price <- recv "seller"
   if price < budget
-  then do
-    send True "seller"
-    (deliveryDate :: Day) <- recv "seller"
-    run $ putStrLn ("The book will be delivered on " ++ (show deliveryDate))
-  else do
-    send False "seller"
-    run $ putStrLn "The book's price is out of the budget"
+    then do
+      send True "seller"
+      (deliveryDate :: Day) <- recv "seller"
+      run $ putStrLn ("The book will be delivered on " ++ show deliveryDate)
+    else do
+      send False "seller"
+      run $ putStrLn "The book's price is out of the budget"
 
 seller :: Network IO ()
 seller = do
@@ -26,21 +26,21 @@ seller = do
   send (priceOf title) "buyer"
   decision <- recv "buyer"
   if decision
-  then do
-    send (deliveryDateOf title) "buyer"
-  else do
-    return ()
+    then do
+      send (deliveryDateOf title) "buyer"
+    else do
+      return ()
 
 budget :: Int
 budget = 100
 
 priceOf :: String -> Int
 priceOf "Types and Programming Languages" = 80
-priceOf "Homotopy Type Theory"            = 120
+priceOf "Homotopy Type Theory" = 120
 
 deliveryDateOf :: String -> Day
 deliveryDateOf "Types and Programming Languages" = fromGregorian 2023 12 19
-deliveryDateOf "Homotopy Type Theory"            = fromGregorian 2023 09 18
+deliveryDateOf "Homotopy Type Theory" = fromGregorian 2023 09 18
 
 main :: IO ()
 main = do
@@ -50,6 +50,8 @@ main = do
     "seller" -> runNetwork cfg "seller" seller
   return ()
   where
-    cfg = mkHttpConfig [ ("buyer",  ("localhost", 4242))
-                       , ("seller", ("localhost", 4343))
-                       ]
+    cfg =
+      mkHttpConfig
+        [ ("buyer", ("localhost", 4242))
+        , ("seller", ("localhost", 4343))
+        ]

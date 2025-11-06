@@ -1,6 +1,5 @@
 {-# LANGUAGE BlockArguments #-}
 {-# LANGUAGE DataKinds #-}
-{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 
 module Main where
@@ -44,7 +43,7 @@ readRequest = do
     parseRequest :: String -> Maybe Request
     parseRequest s =
       let l = words s
-       in case l of
+      in  case l of
             ["GET", k] -> Just (Get k)
             ["PUT", k, v] -> Just (Put k v)
             _ -> Nothing
@@ -74,8 +73,9 @@ kvs request stateRef = do
   -- send the response back to the client
   (server, response) ~> client
 
--- | `mainChoreo` is a choreography that serves as the entry point of the program.
--- It initializes the state and loops forever.
+{- | `mainChoreo` is a choreography that serves as the entry point of the program.
+ It initializes the state and loops forever.
+-}
 mainChoreo :: Choreo IO ()
 mainChoreo = do
   stateRef <- server `locally` \_ -> newIORef (Map.empty :: State)
@@ -83,9 +83,9 @@ mainChoreo = do
   where
     loop :: IORef State @ "server" -> Choreo IO ()
     loop stateRef = do
-      request <- client `locally` \_ -> readRequest
+      request <- client `locally` const readRequest
       response <- kvs request stateRef
-      client `locally` \unwrap -> do putStrLn ("> " ++ (show (unwrap response)))
+      client `locally` \unwrap -> do putStrLn ("> " ++ show (unwrap response))
       loop stateRef
 
 main :: IO ()
@@ -98,6 +98,6 @@ main = do
   where
     config =
       mkHttpConfig
-        [ ("client", ("localhost", 3000)),
-          ("server", ("localhost", 4000))
+        [ ("client", ("localhost", 3000))
+        , ("server", ("localhost", 4000))
         ]

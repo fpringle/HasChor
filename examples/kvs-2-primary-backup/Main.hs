@@ -47,7 +47,7 @@ readRequest = do
     parseRequest :: String -> Maybe Request
     parseRequest s =
       let l = words s
-       in case l of
+      in  case l of
             ["GET", k] -> Just (Get k)
             ["PUT", k, v] -> Just (Put k v)
             _ -> Nothing
@@ -62,8 +62,9 @@ handleRequest request stateRef = case request of
     state <- readIORef stateRef
     return (Map.lookup key state)
 
--- | `kvs` is a choreography that processes a single request located at the client and returns the response.
--- If the request is a `PUT`, it will forward the request to the backup node.
+{- | `kvs` is a choreography that processes a single request located at the client and returns the response.
+ If the request is a `PUT`, it will forward the request to the backup node.
+-}
 kvs ::
   Request @ "client" ->
   (IORef State @ "primary", IORef State @ "backup") ->
@@ -93,8 +94,9 @@ kvs request (primaryStateRef, backupStateRef) = do
   -- send response to client
   (primary, response) ~> client
 
--- | `mainChoreo` is a choreography that serves as the entry point of the program.
--- It initializes the state and loops forever.
+{- | `mainChoreo` is a choreography that serves as the entry point of the program.
+ It initializes the state and loops forever.
+-}
 mainChoreo :: Choreo IO ()
 mainChoreo = do
   primaryStateRef <- primary `locally` \_ -> newIORef (Map.empty :: State)
@@ -103,7 +105,7 @@ mainChoreo = do
   where
     loop :: (IORef State @ "primary", IORef State @ "backup") -> Choreo IO ()
     loop stateRefs = do
-      request <- client `locally` \_ -> readRequest
+      request <- client `locally` const readRequest
       response <- kvs request stateRefs
       client `locally` \unwrap -> do putStrLn ("> " ++ show (unwrap response))
       loop stateRefs
@@ -119,7 +121,7 @@ main = do
   where
     config =
       mkHttpConfig
-        [ ("client", ("localhost", 3000)),
-          ("primary", ("localhost", 4000)),
-          ("backup", ("localhost", 5000))
+        [ ("client", ("localhost", 3000))
+        , ("primary", ("localhost", 4000))
+        , ("backup", ("localhost", 5000))
         ]

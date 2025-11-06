@@ -1,21 +1,23 @@
 {-# LANGUAGE BlockArguments #-}
-{-# LANGUAGE DataKinds      #-}
-{-# LANGUAGE LambdaCase     #-}
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE LambdaCase #-}
 
 module Main where
 
 import Choreography
-import Data.Proxy
-import GHC.TypeLits (KnownSymbol)
 import Control.Monad
 import Control.Monad.Trans.Class
 import Control.Monad.Trans.State
+import Data.Proxy
+import GHC.TypeLits (KnownSymbol)
 import System.Environment
 
 -- an edge of the ring is represented as a tuple of two locaitons l and l' where
 -- l is on the left of l'
-data Edge = forall l l'.
-  (KnownSymbol l, KnownSymbol l') => Edge (Proxy l) (Proxy l')
+data Edge
+  = forall l l'.
+    (KnownSymbol l, KnownSymbol l') =>
+    Edge (Proxy l) (Proxy l')
 
 -- a ring is a sequence of edges
 type Ring = [Edge]
@@ -26,23 +28,24 @@ ringLeader :: Ring -> Choreo (StateT Label IO) ()
 ringLeader ring = loop ring
   where
     loop :: Ring -> Choreo (StateT Label IO) ()
-    loop []     = loop ring
-    loop (x:xs) = do
+    loop [] = loop ring
+    loop (x : xs) = do
       finished <- talkToRight x
       if finished
-      then return ()
-      else loop xs
+        then return ()
+        else loop xs
 
     talkToRight :: Edge -> Choreo (StateT Label IO) Bool
     talkToRight (Edge left right) = do
-      labelLeft  <- (left, \_ -> get) ~~> right
-      labelRight <- right `locally` \_ -> get
+      labelLeft <- (left, const get) ~~> right
+      labelRight <- right `locally` const get
 
-      finished <- right `locally` \un ->
-        return $ un labelLeft == un labelRight
+      finished <-
+        right `locally` \un ->
+          return $ un labelLeft == un labelRight
 
       cond (right, finished) \case
-        True  -> do
+        True -> do
           right `locally` \_ -> lift $ putStrLn "I'm the leader"
           return True
         False -> do
@@ -61,11 +64,12 @@ nodeC = Proxy
 nodeD :: Proxy "D"
 nodeD = Proxy
 
-ring = [ Edge nodeA nodeB
-       , Edge nodeB nodeC
-       , Edge nodeC nodeD
-       , Edge nodeD nodeA
-       ]
+ring =
+  [ Edge nodeA nodeB
+  , Edge nodeB nodeC
+  , Edge nodeC nodeD
+  , Edge nodeD nodeA
+  ]
 
 main :: IO ()
 main = do
@@ -75,8 +79,10 @@ main = do
   runStateT (runChoreography config (ringLeader ring) loc) label
   return ()
   where
-    config = mkHttpConfig [ ("A", ("localhost", 4242))
-                          , ("B", ("localhost", 4343))
-                          , ("C", ("localhost", 4444))
-                          , ("D", ("localhost", 4545))
-                          ]
+    config =
+      mkHttpConfig
+        [ ("A", ("localhost", 4242))
+        , ("B", ("localhost", 4343))
+        , ("C", ("localhost", 4444))
+        , ("D", ("localhost", 4545))
+        ]
