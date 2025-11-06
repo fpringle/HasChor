@@ -3,25 +3,24 @@
 -- | This module defines locations and located values.
 module Choreography.Location where
 
-import Data.Proxy
-import GHC.TypeLits
+import Data.Singletons
 import Language.Haskell.TH
 
 -- | Term-level locations.
-type LocTm = String
+type LocTm k = Demote k
 
 -- | Type-level locations.
-type LocTy = Symbol
+type LocTy k = k
 
 -- | Convert a type-level location to a term-level location.
-toLocTm :: forall (l :: LocTy). KnownSymbol l => Proxy l -> LocTm
-toLocTm = symbolVal
+toLocTm :: forall {k} (l :: k). (SingKind k) => Sing l -> LocTm k
+toLocTm = fromSing
 
 {- | Located values.
 
  @a \@ l@ represents a value of type @a@ at location @l@.
 -}
-data Wrapped a (l :: LocTy)
+data Wrapped a (l :: LocTy k)
   = -- | A located value @a \@ l@ from location @l@'s perspective.
     Wrap a
   | -- | A located value @a \@ l@ from locations other than @l@'s

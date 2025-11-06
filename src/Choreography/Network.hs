@@ -16,27 +16,27 @@ import Effectful.TH
 -- * The Network monad
 
 -- | Effect signature for the `Network` monad.
-data Network :: Effect where
+data Network k :: Effect where
   -- | Local computation.
   Run ::
     m a ->
-    Network m a
+    Network k m a
   -- | Sending.
   Send ::
     Show a =>
     a ->
-    LocTm ->
-    Network m ()
+    LocTm k ->
+    Network k m ()
   -- | Receiving.
   Recv ::
     Read a =>
-    LocTm ->
-    Network m a
+    LocTm k ->
+    Network k m a
   -- | Broadcasting.
   BCast ::
     Show a =>
     a ->
-    Network m ()
+    Network k m ()
 
 {- | Monad that represents network programs.
  type Network m = Freer (NetworkSig m)
@@ -46,7 +46,7 @@ data Network :: Effect where
 
 makeEffect ''Network
 
-broadcast :: (Show a, Network :> es) => a -> Eff es ()
+broadcast :: (Show a, Network k :> es) => a -> Eff es ()
 broadcast = bCast
 
 -- * Message transport backends
@@ -55,5 +55,5 @@ broadcast = bCast
  carries necessary bookkeeping information, then defines @c@ as an instance
  of `Backend` and provides a `runNetwork` function.
 -}
-class Backend c where
-  runNetwork :: (IOE :> es) => c -> LocTm -> Eff (Network : es) a -> Eff es a
+class Backend k c where
+  runNetwork :: (IOE :> es) => c -> LocTm k -> Eff (Network k : es) a -> Eff es a

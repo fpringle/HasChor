@@ -37,6 +37,11 @@ common deps
         , effectful-core
         , effectful-th
         , effectful-plugin
+        , singletons
+        , singletons-th
+        , hashable
+        , http-api-data
+        , text
 
 library
     import:           warnings, deps

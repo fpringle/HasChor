@@ -1,6 +1,7 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE UndecidableInstances #-}
 
 {- | This module implments the HTTP message transport backend for the `Network`
  monad.
@@ -12,10 +13,14 @@ import Choreography.Network hiding (run)
 import Control.Concurrent
 import Control.Monad
 import Control.Monad.IO.Class
+import Data.Bifunctor (first)
 import Data.Foldable (traverse_)
 import Data.HashMap.Strict (HashMap, (!))
 import Data.HashMap.Strict qualified as HashMap
-import Data.Proxy (Proxy (..))
+import Data.Hashable (Hashable)
+import Data.Singletons
+import Data.Text qualified as T
+import Data.Typeable
 import Effectful
 import Effectful.Dispatch.Dynamic hiding (send)
 import Network.HTTP.Client (Manager, defaultManagerSettings, newManager)
@@ -24,18 +29,19 @@ import Servant.API hiding (Host, (:>))
 import Servant.API qualified as S
 import Servant.Client (BaseUrl (..), ClientM, Scheme (..), client, mkClientEnv, runClientM)
 import Servant.Server (Handler, Server, serve)
+import Text.Read (readEither)
 
 -- * Servant API
 
-type API = "send" S.:> Capture "from" LocTm S.:> ReqBody '[PlainText] String S.:> PostNoContent
+type API k = "send" S.:> Capture "from" (LocTm k) S.:> ReqBody '[PlainText] String S.:> PostNoContent
 
 -- * Http configuration
 
 {- | The HTTP backend configuration specifies how locations are mapped to
  network hosts and ports.
 -}
-newtype HttpConfig = HttpConfig
-  { locToUrl :: HashMap LocTm BaseUrl
+newtype HttpConfig k = HttpConfig
+  { locToUrl :: HashMap (LocTm k) BaseUrl
   }
 
 type Host = String
@@ -45,7 +51,7 @@ type Port = Int
 {- | Create a HTTP backend configuration from a association list that maps
  locations to network hosts and ports.
 -}
-mkHttpConfig :: [(LocTm, (Host, Port))] -> HttpConfig
+mkHttpConfig :: Hashable (Demote k) => [(LocTm k, (Host, Port))] -> HttpConfig k
 mkHttpConfig = HttpConfig . HashMap.fromList . fmap (fmap f)
   where
     f :: (Host, Port) -> BaseUrl
@@ -57,27 +63,38 @@ mkHttpConfig = HttpConfig . HashMap.fromList . fmap (fmap f)
         , baseUrlPath = ""
         }
 
-locs :: HttpConfig -> [LocTm]
+locs :: HttpConfig k -> [LocTm k]
 locs = HashMap.keys . locToUrl
 
 -- * Receiving channels
 
-type RecvChans = HashMap LocTm (Chan String)
+type RecvChans k = HashMap (LocTm k) (Chan String)
 
-mkRecvChans :: HttpConfig -> IO RecvChans
+mkRecvChans :: forall k. Hashable (Demote k) => HttpConfig k -> IO (RecvChans k)
 mkRecvChans cfg = foldM f HashMap.empty (locs cfg)
   where
     f ::
-      HashMap LocTm (Chan String) ->
-      LocTm ->
-      IO (HashMap LocTm (Chan String))
+      HashMap (LocTm k) (Chan String) ->
+      LocTm k ->
+      IO (HashMap (LocTm k) (Chan String))
     f hm l = do
       c <- newChan
       return $ HashMap.insert l c hm
 
 -- * HTTP backend
 
-runNetworkHttp :: (IOE :> es) => HttpConfig -> LocTm -> Eff (Network : es) a -> Eff es a
+runNetworkHttp ::
+  forall k es a.
+  ( IOE :> es
+  , Hashable (Demote k)
+  , FromHttpApiData (Demote k)
+  , ToHttpApiData (Demote k)
+  , Typeable (Demote k)
+  ) =>
+  HttpConfig k ->
+  LocTm k ->
+  Eff (Network k : es) a ->
+  Eff es a
 runNetworkHttp cfg self prog = do
   mgr <- liftIO $ newManager defaultManagerSettings
   chans <- liftIO $ mkRecvChans cfg
@@ -87,7 +104,7 @@ runNetworkHttp cfg self prog = do
   liftIO $ killThread recvT
   return result
   where
-    runNetworkMain :: (IOE :> es') => Manager -> RecvChans -> Eff (Network : es') b -> Eff es' b
+    runNetworkMain :: (IOE :> es') => Manager -> RecvChans k -> Eff (Network k : es') b -> Eff es' b
     runNetworkMain mgr chans = interpret $ \env -> \case
       Run m -> localSeqUnlift env $ \unlift -> unlift m
       Send a l -> liftIO $ do
@@ -98,22 +115,37 @@ runNetworkHttp cfg self prog = do
       Recv l -> liftIO $ read <$> readChan (chans ! l)
       BCast a -> runNetworkMain mgr chans $ traverse_ (send a) (locs cfg)
 
-    api :: Proxy API
+    api :: Proxy (API k)
     api = Proxy
 
-    send' :: LocTm -> String -> ClientM NoContent
+    send' :: LocTm k -> String -> ClientM NoContent
     send' = client api
 
-    server :: RecvChans -> Server API
+    server :: RecvChans k -> Server (API k)
     server chans = handler
       where
-        handler :: LocTm -> String -> Handler NoContent
+        handler :: LocTm k -> String -> Handler NoContent
         handler rmt msg = do
           liftIO $ writeChan (chans ! rmt) msg
           return NoContent
 
-    recvThread :: RecvChans -> IO ()
+    recvThread :: RecvChans k -> IO ()
     recvThread chans = run (baseUrlPort $ locToUrl cfg ! self) (serve api $ server chans)
 
-instance Backend HttpConfig where
+instance
+  ( Hashable (Demote k)
+  , FromHttpApiData (Demote k)
+  , ToHttpApiData (Demote k)
+  , Typeable (Demote k)
+  ) =>
+  Backend k (HttpConfig k)
+  where
   runNetwork = runNetworkHttp
+
+-- | For easy implementation of 'ToHttpApiData'.
+defToUrlPiece :: Show l => l -> T.Text
+defToUrlPiece = T.pack . show
+
+-- | For easy implementation of 'FromHttpApiData'.
+defParseUrlPiece :: Read l => T.Text -> Either T.Text l
+defParseUrlPiece = first T.pack . readEither . T.unpack
