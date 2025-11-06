@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE ExplicitNamespaces #-}
 
 {- | This module defines the interface to HasChor. The client of the library is
@@ -38,10 +39,8 @@ import Choreography.Choreo
 import Choreography.Location
 import Choreography.Network
 import Choreography.Network.Http
-import Choreography.Network.Local
-import Control.Monad.IO.Class
-import Data.Proxy
+import Effectful
 
 -- | Run a choreography with a message transport backend.
-runChoreography :: (Backend config, MonadIO m) => config -> Choreo m a -> LocTm -> m a
-runChoreography cfg choreo l = runNetwork cfg l (epp choreo l)
+runChoreography :: (Backend config, IOE :> es) => config -> Eff (Choreo : Network : es) a -> LocTm -> Eff es a
+runChoreography cfg choreo l = runNetwork cfg l (epp l choreo)

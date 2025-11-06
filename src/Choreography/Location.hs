@@ -4,7 +4,6 @@
 module Choreography.Location where
 
 import Data.Proxy
-import Data.String
 import GHC.TypeLits
 import Language.Haskell.TH
 
@@ -22,12 +21,14 @@ toLocTm = symbolVal
 
  @a \@ l@ represents a value of type @a@ at location @l@.
 -}
-data a @ (l :: LocTy)
+data Wrapped a (l :: LocTy)
   = -- | A located value @a \@ l@ from location @l@'s perspective.
     Wrap a
   | -- | A located value @a \@ l@ from locations other than @l@'s
     -- perspective.
     Empty
+
+type a @ l = Wrapped a l
 
 -- | Wrap a value as a located value.
 wrap :: a -> a @ l

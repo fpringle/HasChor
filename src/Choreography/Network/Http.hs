@@ -1,5 +1,6 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE GADTs #-}
+{-# LANGUAGE LambdaCase #-}
 
 {- | This module implments the HTTP message transport backend for the `Network`
  monad.
@@ -9,23 +10,24 @@ module Choreography.Network.Http where
 import Choreography.Location
 import Choreography.Network hiding (run)
 import Control.Concurrent
-import Control.Concurrent.Chan
 import Control.Monad
-import Control.Monad.Freer
 import Control.Monad.IO.Class
-import Data.ByteString (fromStrict)
+import Data.Foldable (traverse_)
 import Data.HashMap.Strict (HashMap, (!))
 import Data.HashMap.Strict qualified as HashMap
 import Data.Proxy (Proxy (..))
+import Effectful
+import Effectful.Dispatch.Dynamic hiding (send)
 import Network.HTTP.Client (Manager, defaultManagerSettings, newManager)
 import Network.Wai.Handler.Warp (run)
-import Servant.API hiding (Host)
+import Servant.API hiding (Host, (:>))
+import Servant.API qualified as S
 import Servant.Client (BaseUrl (..), ClientM, Scheme (..), client, mkClientEnv, runClientM)
 import Servant.Server (Handler, Server, serve)
 
 -- * Servant API
 
-type API = "send" :> Capture "from" LocTm :> ReqBody '[PlainText] String :> PostNoContent
+type API = "send" S.:> Capture "from" LocTm S.:> ReqBody '[PlainText] String S.:> PostNoContent
 
 -- * Http configuration
 
@@ -75,34 +77,32 @@ mkRecvChans cfg = foldM f HashMap.empty (locs cfg)
 
 -- * HTTP backend
 
-runNetworkHttp :: MonadIO m => HttpConfig -> LocTm -> Network m a -> m a
+runNetworkHttp :: (IOE :> es) => HttpConfig -> LocTm -> Eff (Network : es) a -> Eff es a
 runNetworkHttp cfg self prog = do
   mgr <- liftIO $ newManager defaultManagerSettings
   chans <- liftIO $ mkRecvChans cfg
-  recvT <- liftIO $ forkIO (recvThread cfg chans)
+  recvT <- liftIO $ forkIO (recvThread chans)
   result <- runNetworkMain mgr chans prog
   liftIO $ threadDelay 1000000 -- wait until all outstanding requests to be completed
   liftIO $ killThread recvT
   return result
   where
-    runNetworkMain :: MonadIO m => Manager -> RecvChans -> Network m a -> m a
-    runNetworkMain mgr chans = interpFreer handler
-      where
-        handler :: MonadIO m => NetworkSig m a -> m a
-        handler (Run m) = m
-        handler (Send a l) = liftIO $ do
-          res <- runClientM (send self $ show a) (mkClientEnv mgr (locToUrl cfg ! l))
-          case res of
-            Left err -> putStrLn $ "Error : " ++ show err
-            Right _ -> return ()
-        handler (Recv l) = liftIO $ read <$> readChan (chans ! l)
-        handler (BCast a) = mapM_ handler $ fmap (Send a) (locs cfg)
+    runNetworkMain :: (IOE :> es') => Manager -> RecvChans -> Eff (Network : es') b -> Eff es' b
+    runNetworkMain mgr chans = interpret $ \env -> \case
+      Run m -> localSeqUnlift env $ \unlift -> unlift m
+      Send a l -> liftIO $ do
+        res <- runClientM (send' self $ show a) (mkClientEnv mgr (locToUrl cfg ! l))
+        case res of
+          Left err -> putStrLn $ "Error : " ++ show err
+          Right _ -> return ()
+      Recv l -> liftIO $ read <$> readChan (chans ! l)
+      BCast a -> runNetworkMain mgr chans $ traverse_ (send a) (locs cfg)
 
     api :: Proxy API
     api = Proxy
 
-    send :: LocTm -> String -> ClientM NoContent
-    send = client api
+    send' :: LocTm -> String -> ClientM NoContent
+    send' = client api
 
     server :: RecvChans -> Server API
     server chans = handler
@@ -112,8 +112,8 @@ runNetworkHttp cfg self prog = do
           liftIO $ writeChan (chans ! rmt) msg
           return NoContent
 
-    recvThread :: HttpConfig -> RecvChans -> IO ()
-    recvThread cfg chans = run (baseUrlPort $ locToUrl cfg ! self) (serve api $ server chans)
+    recvThread :: RecvChans -> IO ()
+    recvThread chans = run (baseUrlPort $ locToUrl cfg ! self) (serve api $ server chans)
 
 instance Backend HttpConfig where
   runNetwork = runNetworkHttp

@@ -29,7 +29,17 @@ source-repository this
     location: https://github.com/gshen42/HasChor
     tag:      v0.1.0.1
 
+common warnings
+    ghc-options: -Wall -fplugin=Effectful.Plugin -threaded -Wredundant-constraints
+
+common deps
+    build-depends:
+        , effectful-core
+        , effectful-th
+        , effectful-plugin
+
 library
+    import:           warnings, deps
     hs-source-dirs:   src
     default-language: GHC2021
     exposed-modules:
@@ -39,7 +49,6 @@ library
         Choreography.Network
         Choreography.Network.Http
         Choreography.Network.Local
-        Control.Monad.Freer
     build-depends:
         , base                 >= 4.16 && < 4.20
         , bytestring           >= 0.11 && < 0.13
@@ -50,6 +59,7 @@ library
         , template-haskell     >= 2.18 && < 2.22
         , unordered-containers >= 0.2  && < 0.3
         , warp                 >= 3.3  && < 3.4
+    ghc-options: -fplugin=Effectful.Plugin
 
 executable bank-2pc
     hs-source-dirs:   examples/bank-2pc
