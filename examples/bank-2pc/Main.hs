@@ -5,14 +5,12 @@
 
 module Main where
 
-import Choreography (runChoreography)
 import Choreography.Choreo
-import Choreography.Location
-import Choreography.Network.Http
+import Choreography.Location hiding (unwrap)
 import Data.List.Split (splitOn)
-import Data.Maybe (catMaybes, mapMaybe)
+import Data.Maybe (mapMaybe)
 import Data.Proxy
-import System.Environment
+import Effectful
 import Text.Read (readMaybe)
 
 client :: Proxy "client"
@@ -60,7 +58,11 @@ parse s = tx
  If the transaction is committed, it will update the state.
  Otherwise, it will keep the state unchanged.
 -}
-handleTransaction :: State -> Transaction @ "coordinator" -> Choreo IO (Bool @ "coordinator", State)
+handleTransaction ::
+  (Choreo :> es) =>
+  State ->
+  Transaction @ "coordinator" ->
+  Eff es (Bool @ "coordinator", State)
 handleTransaction (aliceBalance, bobBalance) tx = do
   -- Voting Phase
   txa <- (coordinator, tx) ~> alice
@@ -81,22 +83,22 @@ handleTransaction (aliceBalance, bobBalance) tx = do
       return (canCommit, (aliceBalance, bobBalance))
 
 -- | `bank` loops forever and handles transactions.
-bank :: State -> Choreo IO ()
+bank :: (Choreo :> es, IOE :> es) => State -> Eff es ()
 bank state = do
   client `locally` \_ -> do
-    putStrLn "Command? (alice|bob {amount};)+"
-  tx <- (client, \_ -> do { parse <$> getLine }) ~~> coordinator
+    liftIO $ putStrLn "Command? (alice|bob {amount};)+"
+  tx <- (client, \_ -> do { parse <$> liftIO getLine }) ~~> coordinator
   (committed, state') <- handleTransaction state tx
   committed' <- (coordinator, committed) ~> client
   client `locally` \unwrap -> do
-    putStrLn if unwrap committed' then "Committed" else "Not committed"
-  alice `locally` \unwrap -> do putStrLn ("Alice's balance: " ++ show (unwrap (fst state')))
-  bob `locally` \unwrap -> do putStrLn ("Bob's balance: " ++ show (unwrap (snd state')))
+    liftIO $ putStrLn if unwrap committed' then "Committed" else "Not committed"
+  alice `locally` \unwrap -> do liftIO $ putStrLn ("Alice's balance: " ++ show (unwrap (fst state')))
+  bob `locally` \unwrap -> do liftIO $ putStrLn ("Bob's balance: " ++ show (unwrap (snd state')))
   bank state' -- repeat
   return ()
 
 -- | `startBank` is a choreography that initializes the states and starts the bank application.
-startBank :: Choreo IO ()
+startBank :: (Choreo :> es, IOE :> es) => Eff es ()
 startBank = do
   aliceBalance <- alice `locally` \_ -> do return 0
   bobBalance <- bob `locally` \_ -> do return 0
@@ -104,4 +106,4 @@ startBank = do
 
 main :: IO ()
 main = do
-  runChoreo startBank
+  runEff $ runChoreo startBank

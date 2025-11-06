@@ -7,6 +7,7 @@ module Main where
 import Choreography
 import Data.Proxy
 import Data.Time
+import Effectful
 import System.Environment
 
 buyer :: Proxy "buyer"
@@ -16,13 +17,13 @@ seller :: Proxy "seller"
 seller = Proxy
 
 -- | `bookseller` is a choreography that implements the bookseller protocol.
-bookseller :: Choreo IO (Maybe Day @ "buyer")
+bookseller :: (Choreo :> es, IOE :> es) => Eff es (Maybe Day @ "buyer")
 bookseller = do
   -- the buyer node prompts the user to enter the title of the book to buy
   title <-
     buyer `locally` \_ -> do
-      putStrLn "Enter the title of the book to buy"
-      getLine
+      liftIO $ putStrLn "Enter the title of the book to buy"
+      liftIO getLine
   -- the buyer sends the title to the seller
   title' <- (buyer, title) ~> seller
 
@@ -41,21 +42,21 @@ bookseller = do
       deliveryDate' <- (seller, deliveryDate) ~> buyer
 
       buyer `locally` \un -> do
-        putStrLn $ "The book will be delivered on " ++ show (un deliveryDate')
+        liftIO . putStrLn $ "The book will be delivered on " ++ show (un deliveryDate')
         return $ Just (un deliveryDate')
     False -> do
       buyer `locally` \_ -> do
-        putStrLn "The book's price is out of the budget"
+        liftIO $ putStrLn "The book's price is out of the budget"
         return Nothing
 
 -- `bookseller'` is a simplified version of `bookseller` that utilizes `~~>`
-bookseller' :: Choreo IO (Maybe Day @ "buyer")
+bookseller' :: (Choreo :> es, IOE :> es) => Eff es (Maybe Day @ "buyer")
 bookseller' = do
   title <-
     ( buyer
       , \_ -> do
-          putStrLn "Enter the title of the book to buy"
-          getLine
+          liftIO $ putStrLn "Enter the title of the book to buy"
+          liftIO getLine
       )
       ~~> seller
 
@@ -66,11 +67,11 @@ bookseller' = do
       deliveryDate <- (seller, \un -> return $ deliveryDateOf (un title)) ~~> buyer
 
       buyer `locally` \un -> do
-        putStrLn $ "The book will be delivered on " ++ show (un deliveryDate)
+        liftIO . putStrLn $ "The book will be delivered on " ++ show (un deliveryDate)
         return $ Just (un deliveryDate)
     False -> do
       buyer `locally` \_ -> do
-        putStrLn "The book's price is out of the budget"
+        liftIO $ putStrLn "The book's price is out of the budget"
         return Nothing
 
 budget :: Int
@@ -88,8 +89,8 @@ main :: IO ()
 main = do
   [loc] <- getArgs
   case loc of
-    "buyer" -> runChoreography cfg bookseller' "buyer"
-    "seller" -> runChoreography cfg bookseller' "seller"
+    "buyer" -> runEff $ runChoreography cfg bookseller' "buyer"
+    "seller" -> runEff $ runChoreography cfg bookseller' "seller"
   return ()
   where
     cfg =

@@ -6,17 +6,13 @@ module Main where
 
 import Choreography (runChoreography)
 import Choreography.Choreo
-import Choreography.Location
+import Choreography.Location hiding (unwrap)
 import Choreography.Network.Http
-import Control.Concurrent (threadDelay)
-import Control.Monad
 import Data.IORef
-import Data.Map (Map, (!))
+import Data.Map (Map)
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe, isJust)
 import Data.Proxy
-import GHC.IORef (IORef (IORef))
-import GHC.TypeLits (KnownSymbol)
+import Effectful
 import System.Environment
 
 client :: Proxy "client"
@@ -60,40 +56,41 @@ handleRequest request stateRef = case request of
 
 -- | `kvs` is a choreography that processes a single request located at the client and returns the response.
 kvs ::
+  (Choreo :> es, IOE :> es) =>
   Request @ "client" ->
   IORef State @ "server" ->
-  Choreo IO (Response @ "client")
+  Eff es (Response @ "client")
 kvs request stateRef = do
   -- send the request to the server
   request' <- (client, request) ~> server
   -- the server handles the response and creates a response
   response <-
     server `locally` \unwrap ->
-      handleRequest (unwrap request') (unwrap stateRef)
+      liftIO $ handleRequest (unwrap request') (unwrap stateRef)
   -- send the response back to the client
   (server, response) ~> client
 
 {- | `mainChoreo` is a choreography that serves as the entry point of the program.
  It initializes the state and loops forever.
 -}
-mainChoreo :: Choreo IO ()
+mainChoreo :: forall es. (Choreo :> es, IOE :> es) => Eff es ()
 mainChoreo = do
-  stateRef <- server `locally` \_ -> newIORef (Map.empty :: State)
+  stateRef <- server `locally` \_ -> liftIO $ newIORef (Map.empty :: State)
   loop stateRef
   where
-    loop :: IORef State @ "server" -> Choreo IO ()
+    loop :: IORef State @ "server" -> Eff es ()
     loop stateRef = do
-      request <- client `locally` const readRequest
+      request <- client `locally` \_ -> liftIO readRequest
       response <- kvs request stateRef
-      client `locally` \unwrap -> do putStrLn ("> " ++ show (unwrap response))
+      client `locally` \unwrap -> do liftIO $ putStrLn ("> " ++ show (unwrap response))
       loop stateRef
 
 main :: IO ()
 main = do
   [loc] <- getArgs
   case loc of
-    "client" -> runChoreography config mainChoreo "client"
-    "server" -> runChoreography config mainChoreo "server"
+    "client" -> runEff $ runChoreography config mainChoreo "client"
+    "server" -> runEff $ runChoreography config mainChoreo "server"
   return ()
   where
     config =

@@ -38,7 +38,7 @@ data Choreo :: Effect where
     Wrapped a l ->
     Proxy l' ->
     Choreo m (Wrapped a l')
-  Cond ::
+  Cond_ ::
     (Show a, Read a, KnownSymbol l) =>
     Proxy l ->
     Wrapped a l ->
@@ -54,7 +54,7 @@ runChoreo :: Eff (Choreo : es) a -> Eff es a
 runChoreo = interpret $ \env -> \case
   Local _ m -> localSeqUnlift env $ \unlift -> wrap <$> unlift (m unwrap)
   Comm _ a _ -> return $ (wrap . unwrap) a
-  Cond _ a c -> localSeqUnlift env $ \unlift -> unlift $ c (unwrap a)
+  Cond_ _ a c -> localSeqUnlift env $ \unlift -> unlift $ c (unwrap a)
 
 -- | Endpoint projection.
 epp :: (Network :> es) => LocTm -> Eff (Choreo : es) a -> Eff es a
@@ -70,7 +70,7 @@ epp l' = interpret $ \env -> \case
     | toLocTm s == l' -> send (unwrap a) (toLocTm r) >> return Empty
     | toLocTm r == l' -> wrap <$> recv (toLocTm s)
     | otherwise -> return Empty
-  Cond l a c
+  Cond_ l a c
     | toLocTm l == l' -> do
         broadcast (unwrap a)
         localSeqUnlift env $ \unlift -> unlift (c (unwrap a))
@@ -90,6 +90,17 @@ locally ::
   (Unwrap l -> Eff es a) ->
   Eff es (a @ l)
 locally = local
+
+cond ::
+  (Show a, Read a, KnownSymbol l, Choreo :> es) =>
+  -- | A pair of a location and a scrutinee located on
+  -- it.
+  (Proxy l, a @ l) ->
+  -- | A function that describes the follow-up
+  -- choreographies based on the value of scrutinee.
+  (a -> Eff es b) ->
+  Eff es b
+cond (l, a) = cond_ l a
 
 -- | Communication between a sender and a receiver.
 (~>) ::
@@ -130,4 +141,4 @@ cond' ::
   Eff es b
 cond' (l, m) c = do
   x <- l `locally` m
-  cond l x c
+  cond_ l x c

@@ -5,10 +5,10 @@
 module Main where
 
 import Choreography
-import Control.Monad
-import Control.Monad.Trans.Class
-import Control.Monad.Trans.State
+import Choreography.Choreo
 import Data.Proxy
+import Effectful
+import Effectful.State.Dynamic
 import GHC.TypeLits (KnownSymbol)
 import System.Environment
 
@@ -24,10 +24,11 @@ type Ring = [Edge]
 
 type Label = Int
 
-ringLeader :: Ring -> Choreo (StateT Label IO) ()
+-- ringLeader :: Ring -> Choreo (StateT Label IO) ()
+ringLeader :: forall es. (Choreo :> es, State Label :> es, IOE :> es) => Ring -> Eff es ()
 ringLeader ring = loop ring
   where
-    loop :: Ring -> Choreo (StateT Label IO) ()
+    loop :: Ring -> Eff es ()
     loop [] = loop ring
     loop (x : xs) = do
       finished <- talkToRight x
@@ -35,10 +36,13 @@ ringLeader ring = loop ring
         then return ()
         else loop xs
 
-    talkToRight :: Edge -> Choreo (StateT Label IO) Bool
+    constGet :: Unwrap l -> Eff es Label
+    constGet _ = get
+
+    talkToRight :: Edge -> Eff es Bool
     talkToRight (Edge left right) = do
-      labelLeft <- (left, const get) ~~> right
-      labelRight <- right `locally` const get
+      labelLeft <- (left, constGet) ~~> right
+      labelRight <- right `locally` constGet
 
       finished <-
         right `locally` \un ->
@@ -46,7 +50,7 @@ ringLeader ring = loop ring
 
       cond (right, finished) \case
         True -> do
-          right `locally` \_ -> lift $ putStrLn "I'm the leader"
+          right `locally` \_ -> liftIO $ putStrLn "I'm the leader"
           return True
         False -> do
           right `locally` \un -> put (max (un labelLeft) (un labelRight))
@@ -75,8 +79,8 @@ main :: IO ()
 main = do
   [loc] <- getArgs
   putStrLn "Please input a label:"
-  label <- read <$> getLine
-  runStateT (runChoreography config (ringLeader ring) loc) label
+  label :: Label <- read <$> getLine
+  runEff $ runStateShared label (runChoreography config (ringLeader ring) loc)
   return ()
   where
     config =

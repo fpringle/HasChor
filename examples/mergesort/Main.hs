@@ -6,10 +6,10 @@ module Main where
 
 import Choreography (runChoreography)
 import Choreography.Choreo
-import Choreography.Location
+import Choreography.Location hiding (unwrap)
 import Choreography.Network.Http
 import Data.Proxy
-import Data.Time
+import Effectful
 import GHC.TypeLits (KnownSymbol)
 import System.Environment
 
@@ -28,19 +28,17 @@ worker2 :: Proxy "worker2"
 worker2 = Proxy
 
 sort ::
-  KnownSymbol a =>
+  (KnownSymbol a, KnownSymbol b, KnownSymbol c, Choreo :> es) =>
   Proxy a ->
-  KnownSymbol b =>
   Proxy b ->
-  KnownSymbol c =>
   Proxy c ->
   ([Int] @ a) ->
-  Choreo IO ([Int] @ a)
+  Eff es ([Int] @ a)
 sort a b c lst = do
   condition <- a `locally` \unwrap -> do return $ length (unwrap lst) > 1
   cond (a, condition) \case
     True -> do
-      pivot <- a `locally` \unwrap -> do return $ length (unwrap lst) `div` 2
+      _pivot <- a `locally` \unwrap -> do return $ length (unwrap lst) `div` 2
       divided <- a `locally` \unwrap -> do return $ divide (unwrap lst)
       l <- a `locally` \unwrap -> do return $ fst (unwrap divided)
       r <- a `locally` \unwrap -> do return $ snd (unwrap divided)
@@ -53,15 +51,13 @@ sort a b c lst = do
       return lst
 
 merge ::
-  KnownSymbol a =>
+  (KnownSymbol a, KnownSymbol b, KnownSymbol c, Choreo :> es) =>
   Proxy a ->
-  KnownSymbol b =>
   Proxy b ->
-  KnownSymbol c =>
   Proxy c ->
   [Int] @ b ->
   [Int] @ c ->
-  Choreo IO ([Int] @ a)
+  Eff es ([Int] @ a)
 merge a b c lhs rhs = do
   lhsHasElements <- b `locally` \unwrap -> do return $ not (null (unwrap lhs))
   cond (b, lhsHasElements) \case
@@ -84,7 +80,7 @@ merge a b c lhs rhs = do
               -- take (head rhs) and merge the rest
               rhs' <- c `locally` \unwrap -> do return $ tail (unwrap rhs)
               merged <- merge a b c lhs rhs'
-              rhsHeadAtC <- c `locally` \unwrap -> do return $ head (unwrap rhs)
+              _rhsHeadAtC <- c `locally` \unwrap -> do return $ head (unwrap rhs)
               rhsHeadAtA <- (c, rhsHeadAtC) ~> a
               a `locally` \unwrap -> do return $ unwrap rhsHeadAtA : unwrap merged
         False -> do
@@ -92,12 +88,12 @@ merge a b c lhs rhs = do
     False -> do
       (c, rhs) ~> a
 
-mainChoreo :: Choreo IO ()
+mainChoreo :: (Choreo :> es, IOE :> es) => Eff es ()
 mainChoreo = do
-  lst <- primary `locally` \unwrap -> do return [1, 6, 5, 3, 4, 2, 7, 8]
+  lst <- primary `locally` \_ -> do return [1, 6, 5, 3, 4, 2, 7, 8]
   sorted <- sort primary worker1 worker2 lst
   primary `locally` \unwrap -> do
-    print (unwrap sorted)
+    liftIO $ print (unwrap sorted)
     return ()
   return ()
 
@@ -105,9 +101,9 @@ main :: IO ()
 main = do
   [loc] <- getArgs
   case loc of
-    "primary" -> runChoreography config mainChoreo "primary"
-    "worker1" -> runChoreography config mainChoreo "worker1"
-    "worker2" -> runChoreography config mainChoreo "worker2"
+    "primary" -> runEff $ runChoreography config mainChoreo "primary"
+    "worker1" -> runEff $ runChoreography config mainChoreo "worker1"
+    "worker2" -> runEff $ runChoreography config mainChoreo "worker2"
   return ()
   where
     config =

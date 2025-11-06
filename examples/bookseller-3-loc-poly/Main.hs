@@ -7,6 +7,7 @@ module Main where
 import Choreography
 import Data.Proxy
 import Data.Time
+import Effectful
 import GHC.TypeLits
 import System.Environment
 
@@ -19,14 +20,14 @@ seller = Proxy
 {- | `bookseller` is a choreography that implements the bookseller protocol.
  This version takes the name of the buyer as a parameter (`someBuyer`).
 -}
-bookseller :: KnownSymbol a => Proxy a -> Choreo IO (Maybe Day @ a)
+bookseller :: (Choreo :> es, IOE :> es) => KnownSymbol a => Proxy a -> Eff es (Maybe Day @ a)
 bookseller someBuyer = do
   -- the buyer reads the title of the book and sends it to the seller
   title <-
     ( buyer
       , \_ -> do
-          putStrLn "Enter the title of the book to buy"
-          getLine
+          liftIO $ putStrLn "Enter the title of the book to buy"
+          liftIO getLine
       )
       ~~> seller
 
@@ -38,11 +39,11 @@ bookseller someBuyer = do
       deliveryDate <- (seller, \un -> return $ deliveryDateOf (un title)) ~~> someBuyer
 
       someBuyer `locally` \un -> do
-        putStrLn $ "The book will be delivered on " ++ show (un deliveryDate)
+        liftIO . putStrLn $ "The book will be delivered on " ++ show (un deliveryDate)
         return $ Just (un deliveryDate)
     False -> do
       someBuyer `locally` \_ -> do
-        putStrLn "The book's price is out of the budget"
+        liftIO $ putStrLn "The book's price is out of the budget"
         return Nothing
 
 budget :: Int
@@ -60,8 +61,8 @@ main :: IO ()
 main = do
   [loc] <- getArgs
   case loc of
-    "buyer" -> runChoreography cfg choreo "buyer"
-    "seller" -> runChoreography cfg choreo "seller"
+    "buyer" -> runEff $ runChoreography cfg choreo "buyer"
+    "seller" -> runEff $ runChoreography cfg choreo "seller"
   return ()
   where
     choreo = bookseller buyer

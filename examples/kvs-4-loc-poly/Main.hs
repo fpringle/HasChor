@@ -7,16 +7,13 @@ module Main where
 
 import Choreography (runChoreography)
 import Choreography.Choreo
-import Choreography.Location
+import Choreography.Location hiding (unwrap)
 import Choreography.Network.Http
-import Control.Concurrent (threadDelay)
-import Control.Monad
 import Data.IORef
-import Data.Map (Map, (!))
+import Data.Map (Map)
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe, isJust)
 import Data.Proxy
-import GHC.IORef (IORef (IORef))
+import Effectful
 import GHC.TypeLits (KnownSymbol)
 import System.Environment
 
@@ -68,50 +65,51 @@ handleRequest request stateRef = case request of
 {- | ReplicationStrategy specifies how a request should be handled on possibly replicated servers
  `a` is a type that represent states across locations
 -}
-type ReplicationStrategy a = Request @ "primary" -> a -> Choreo IO (Response @ "primary")
+type ReplicationStrategy es a = Request @ "primary" -> a -> Eff es (Response @ "primary")
 
 -- | `nullReplicationStrategy` is a replication strategy that does not replicate the state.
-nullReplicationStrategy :: ReplicationStrategy (IORef State @ "primary")
+nullReplicationStrategy :: (Choreo :> es, IOE :> es) => ReplicationStrategy es (IORef State @ "primary")
 nullReplicationStrategy request stateRef = do
   primary `locally` \unwrap -> case unwrap request of
     Put key value -> do
-      modifyIORef (unwrap stateRef) (Map.insert key value)
+      liftIO $ modifyIORef (unwrap stateRef) (Map.insert key value)
       return (Just value)
     Get key -> do
-      state <- readIORef (unwrap stateRef)
+      state <- liftIO $ readIORef (unwrap stateRef)
       return (Map.lookup key state)
 
 -- | `doBackup` relays a mutating request to a backup location.
 doBackup ::
-  KnownSymbol a =>
-  KnownSymbol b =>
+  (KnownSymbol a, KnownSymbol b, Choreo :> es, IOE :> es) =>
   Proxy a ->
   Proxy b ->
   Request @ a ->
   IORef State @ b ->
-  Choreo IO ()
+  Eff es ()
 doBackup locA locB request stateRef = do
   cond (locA, request) \case
     Put _ _ -> do
       request' <- (locA, request) ~> locB
-      (locB, \unwrap -> handleRequest (unwrap request') (unwrap stateRef))
+      (locB, \unwrap -> liftIO $ handleRequest (unwrap request') (unwrap stateRef))
         ~~> locA
       return ()
     _ -> do
       return ()
 
 -- | `primaryBackupReplicationStrategy` is a replication strategy that replicates the state to a backup server.
-primaryBackupReplicationStrategy :: ReplicationStrategy (IORef State @ "primary", IORef State @ "backup1")
+primaryBackupReplicationStrategy :: (Choreo :> es, IOE :> es) => ReplicationStrategy es (IORef State @ "primary", IORef State @ "backup1")
 primaryBackupReplicationStrategy request (primaryStateRef, backupStateRef) = do
   -- relay request to backup if it is mutating (= PUT)
   doBackup primary backup1 request backupStateRef
 
   -- process request on primary
-  primary `locally` \unwrap -> handleRequest (unwrap request) (unwrap primaryStateRef)
+  primary `locally` \unwrap -> liftIO $ handleRequest (unwrap request) (unwrap primaryStateRef)
 
 -- | `doubleBackupReplicationStrategy` is a replication strategy that replicates the state to two backup servers.
 doubleBackupReplicationStrategy ::
+  (Choreo :> es, IOE :> es) =>
   ReplicationStrategy
+    es
     (IORef State @ "primary", IORef State @ "backup1", IORef State @ "backup2")
 doubleBackupReplicationStrategy
   request
@@ -122,12 +120,17 @@ doubleBackupReplicationStrategy
 
     -- process request on primary
     primary `locally` \unwrap ->
-      handleRequest (unwrap request) (unwrap primaryStateRef)
+      liftIO $ handleRequest (unwrap request) (unwrap primaryStateRef)
 
 {- | `kvs` is a choreography that processes a single request at the client and returns the response.
  It uses the provided replication strategy to handle the request.
 -}
-kvs :: Request @ "client" -> a -> ReplicationStrategy a -> Choreo IO (Response @ "client")
+kvs ::
+  (Choreo :> es) =>
+  Request @ "client" ->
+  a ->
+  ReplicationStrategy es a ->
+  Eff es (Response @ "client")
 kvs request stateRefs replicationStrategy = do
   request' <- (client, request) ~> primary
 
@@ -138,55 +141,55 @@ kvs request stateRefs replicationStrategy = do
   (primary, response) ~> client
 
 -- | `nullReplicationChoreo` is a choreography that uses `nullReplicationStrategy`.
-nullReplicationChoreo :: Choreo IO ()
+nullReplicationChoreo :: forall es. (Choreo :> es, IOE :> es) => Eff es ()
 nullReplicationChoreo = do
-  stateRef <- primary `locally` \_ -> newIORef (Map.empty :: State)
+  stateRef <- primary `locally` \_ -> liftIO $ newIORef (Map.empty :: State)
   loop stateRef
   where
-    loop :: IORef State @ "primary" -> Choreo IO ()
+    loop :: IORef State @ "primary" -> Eff es ()
     loop stateRef = do
-      request <- client `locally` const readRequest
+      request <- client `locally` \_ -> liftIO readRequest
       response <- kvs request stateRef nullReplicationStrategy
-      client `locally` \unwrap -> do print (unwrap response)
+      client `locally` \unwrap -> do liftIO $ print (unwrap response)
       loop stateRef
 
 -- | `primaryBackupChoreo` is a choreography that uses `primaryBackupReplicationStrategy`.
-primaryBackupChoreo :: Choreo IO ()
+primaryBackupChoreo :: forall es. (Choreo :> es, IOE :> es) => Eff es ()
 primaryBackupChoreo = do
-  primaryStateRef <- primary `locally` \_ -> newIORef (Map.empty :: State)
-  backupStateRef <- backup1 `locally` \_ -> newIORef (Map.empty :: State)
+  primaryStateRef <- primary `locally` \_ -> liftIO $ newIORef (Map.empty :: State)
+  backupStateRef <- backup1 `locally` \_ -> liftIO $ newIORef (Map.empty :: State)
   loop (primaryStateRef, backupStateRef)
   where
-    loop :: (IORef State @ "primary", IORef State @ "backup1") -> Choreo IO ()
+    loop :: (IORef State @ "primary", IORef State @ "backup1") -> Eff es ()
     loop stateRefs = do
-      request <- client `locally` const readRequest
+      request <- client `locally` \_ -> liftIO readRequest
       response <- kvs request stateRefs primaryBackupReplicationStrategy
-      client `locally` \unwrap -> do print (unwrap response)
+      client `locally` \unwrap -> do liftIO $ print (unwrap response)
       loop stateRefs
 
 -- | `doubleBackupChoreo` is a choreography that uses `doubleBackupReplicationStrategy`.
-doubleBackupChoreo :: Choreo IO ()
+doubleBackupChoreo :: forall es. (Choreo :> es, IOE :> es) => Eff es ()
 doubleBackupChoreo = do
-  primaryStateRef <- primary `locally` \_ -> newIORef (Map.empty :: State)
-  backup1StateRef <- backup1 `locally` \_ -> newIORef (Map.empty :: State)
-  backup2StateRef <- backup2 `locally` \_ -> newIORef (Map.empty :: State)
+  primaryStateRef <- primary `locally` \_ -> liftIO $ newIORef (Map.empty :: State)
+  backup1StateRef <- backup1 `locally` \_ -> liftIO $ newIORef (Map.empty :: State)
+  backup2StateRef <- backup2 `locally` \_ -> liftIO $ newIORef (Map.empty :: State)
   loop (primaryStateRef, backup1StateRef, backup2StateRef)
   where
-    loop :: (IORef State @ "primary", IORef State @ "backup1", IORef State @ "backup2") -> Choreo IO ()
+    loop :: (IORef State @ "primary", IORef State @ "backup1", IORef State @ "backup2") -> Eff es ()
     loop stateRefs = do
-      request <- client `locally` const readRequest
+      request <- client `locally` \_ -> liftIO readRequest
       response <- kvs request stateRefs doubleBackupReplicationStrategy
-      client `locally` \unwrap -> do putStrLn ("> " ++ show (unwrap response))
+      client `locally` \unwrap -> do liftIO $ putStrLn ("> " ++ show (unwrap response))
       loop stateRefs
 
 main :: IO ()
 main = do
   [loc] <- getArgs
   case loc of
-    "client" -> runChoreography config primaryBackupChoreo "client"
-    "primary" -> runChoreography config primaryBackupChoreo "primary"
-    "backup1" -> runChoreography config primaryBackupChoreo "backup1"
-    "backup2" -> runChoreography config primaryBackupChoreo "backup2"
+    "client" -> runEff $ runChoreography config primaryBackupChoreo "client"
+    "primary" -> runEff $ runChoreography config primaryBackupChoreo "primary"
+    "backup1" -> runEff $ runChoreography config primaryBackupChoreo "backup1"
+    "backup2" -> runEff $ runChoreography config primaryBackupChoreo "backup2"
   return ()
   where
     config =

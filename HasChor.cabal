@@ -30,7 +30,7 @@ source-repository this
     tag:      v0.1.0.1
 
 common warnings
-    ghc-options: -Wall -fplugin=Effectful.Plugin -threaded -Wredundant-constraints
+    ghc-options: -Wall -Wno-unused-do-bind -fplugin=Effectful.Plugin -threaded -Wredundant-constraints
 
 common deps
     build-depends:
@@ -62,6 +62,7 @@ library
     ghc-options: -fplugin=Effectful.Plugin
 
 executable bank-2pc
+    import:           warnings, deps
     hs-source-dirs:   examples/bank-2pc
     main-is:          Main.hs
     default-language: GHC2021
@@ -72,6 +73,7 @@ executable bank-2pc
         , time    >= 1.11 && < 1.13
 
 executable bookseller-0-network
+    import:           warnings, deps
     hs-source-dirs:   examples/bookseller-0-network
     main-is:          Main.hs
     default-language: GHC2021
@@ -81,6 +83,7 @@ executable bookseller-0-network
         , time    >= 1.11 && < 1.13
 
 executable bookseller-1-simple
+    import:           warnings, deps
     hs-source-dirs:   examples/bookseller-1-simple
     main-is:          Main.hs
     default-language: GHC2021
@@ -90,6 +93,7 @@ executable bookseller-1-simple
         , time    >= 1.11 && < 1.13
 
 executable bookseller-2-higher-order
+    import:           warnings, deps
     hs-source-dirs:   examples/bookseller-2-higher-order
     main-is:          Main.hs
     default-language: GHC2021
@@ -99,6 +103,7 @@ executable bookseller-2-higher-order
         , time    >= 1.11 && < 1.13
 
 executable bookseller-3-loc-poly
+    import:           warnings, deps
     hs-source-dirs:   examples/bookseller-3-loc-poly
     main-is:          Main.hs
     default-language: GHC2021
@@ -108,6 +113,7 @@ executable bookseller-3-loc-poly
         , time    >= 1.11 && < 1.13
 
 executable diffiehellman
+    import:           warnings, deps
     hs-source-dirs:   examples/diffiehellman
     main-is:          Main.hs
     default-language: GHC2021
@@ -118,6 +124,7 @@ executable diffiehellman
         , time    >= 1.11 && < 1.13
 
 executable karatsuba
+    import:           warnings, deps
     hs-source-dirs:   examples/karatsuba
     main-is:          Main.hs
     default-language: GHC2021
@@ -128,6 +135,7 @@ executable karatsuba
         , containers >= 0.6  && < 0.7
 
 executable kvs1
+    import:           warnings, deps
     hs-source-dirs:   examples/kvs-1-simple
     main-is:          Main.hs
     default-language: GHC2021
@@ -138,6 +146,7 @@ executable kvs1
         , time       >= 1.11 && < 1.13
 
 executable kvs2
+    import:           warnings, deps
     hs-source-dirs:   examples/kvs-2-primary-backup
     main-is:          Main.hs
     default-language: GHC2021
@@ -148,6 +157,7 @@ executable kvs2
         , time       >= 1.11 && < 1.13
 
 executable kvs3
+    import:           warnings, deps
     hs-source-dirs:   examples/kvs-3-higher-order
     main-is:          Main.hs
     default-language: GHC2021
@@ -158,6 +168,7 @@ executable kvs3
         , time       >= 1.11 && < 1.13
 
 executable kvs4
+    import:           warnings, deps
     hs-source-dirs:   examples/kvs-4-loc-poly
     main-is:          Main.hs
     default-language: GHC2021
@@ -168,6 +179,7 @@ executable kvs4
         , time       >= 1.11 && < 1.13
 
 executable mergesort
+    import:           warnings, deps
     hs-source-dirs:   examples/mergesort
     main-is:          Main.hs
     default-language: GHC2021
@@ -178,6 +190,7 @@ executable mergesort
         , time       >= 1.11 && < 1.13
 
 executable quicksort
+    import:           warnings, deps
     hs-source-dirs:   examples/quicksort
     main-is:          Main.hs
     default-language: GHC2021
@@ -189,6 +202,7 @@ executable quicksort
         , time       >= 1.11 && < 1.13
 
 executable ring-leader
+    import:           warnings, deps
     hs-source-dirs:   examples/ring-leader
     main-is:          Main.hs
     default-language: GHC2021
@@ -198,6 +212,7 @@ executable ring-leader
         , transformers >= 0.5  && < 0.7
 
 executable playground
+    import:           warnings, deps
     hs-source-dirs:   examples/playground
     main-is:          Main.hs
     default-language: GHC2021

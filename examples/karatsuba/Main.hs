@@ -6,10 +6,11 @@ module Main where
 
 import Choreography (runChoreography)
 import Choreography.Choreo
-import Choreography.Location
+import Choreography.Location hiding (unwrap)
 import Choreography.Network.Local
-import Control.Concurrent.Async (async, mapConcurrently_, wait)
+import Control.Concurrent.Async (mapConcurrently_)
 import Data.Proxy
+import Effectful
 import GHC.TypeLits (KnownSymbol)
 import System.Environment
 
@@ -31,13 +32,13 @@ data KaratsubaNums = KaratsubaNums
   }
 
 karatsuba ::
-  (KnownSymbol a, KnownSymbol b, KnownSymbol c) =>
+  (KnownSymbol a, KnownSymbol b, KnownSymbol c, Choreo :> es) =>
   Proxy a ->
   Proxy b ->
   Proxy c ->
   (Integer @ a) ->
   (Integer @ a) ->
-  Choreo IO (Integer @ a)
+  Eff es (Integer @ a)
 karatsuba a b c n1 n2 = do
   done <- a `locally` \unwrap -> return $ unwrap n1 < 10 || unwrap n2 < 10
   cond
@@ -73,13 +74,13 @@ karatsuba a b c n1 n2 = do
               h2 = n2 `div` splitter
               l2 = n2 `mod` splitter
 
-mainChoreo :: Integer -> Integer -> Choreo IO ()
+mainChoreo :: (Choreo :> es, IOE :> es) => Integer -> Integer -> Eff es ()
 mainChoreo n1 n2 = do
   n1 <- primary `locally` \_ -> return n1
   n2 <- primary `locally` \_ -> return n2
   result <- karatsuba primary worker1 worker2 n1 n2
   primary `locally` \unwrap -> do
-    print (unwrap result)
+    liftIO $ print (unwrap result)
     return ()
   return ()
 
@@ -87,7 +88,7 @@ main :: IO ()
 main = do
   [n1, n2] <- map read <$> getArgs
   config <- mkLocalConfig locs
-  mapConcurrently_ (runChoreography config (mainChoreo n1 n2)) locs
+  mapConcurrently_ (runEff . runChoreography config (mainChoreo n1 n2)) locs
   return ()
   where
     locs = ["primary", "worker1", "worker2"]

@@ -3,24 +3,25 @@ module Main where
 import Choreography.Network
 import Choreography.Network.Http
 import Data.Time
+import Effectful
 import System.Environment
 
-buyer :: Network IO ()
+buyer :: (Network :> es, IOE :> es) => Eff es ()
 buyer = do
-  run $ putStrLn "Enter the title of the book to buy:"
-  title <- run getLine
+  run $ liftIO $ putStrLn "Enter the title of the book to buy:"
+  title <- run $ liftIO getLine
   send title "seller"
   price <- recv "seller"
   if price < budget
     then do
       send True "seller"
       (deliveryDate :: Day) <- recv "seller"
-      run $ putStrLn ("The book will be delivered on " ++ show deliveryDate)
+      run $ liftIO $ putStrLn ("The book will be delivered on " ++ show deliveryDate)
     else do
       send False "seller"
-      run $ putStrLn "The book's price is out of the budget"
+      run $ liftIO $ putStrLn "The book's price is out of the budget"
 
-seller :: Network IO ()
+seller :: (Network :> es) => Eff es ()
 seller = do
   title <- recv "buyer"
   send (priceOf title) "buyer"
@@ -46,8 +47,8 @@ main :: IO ()
 main = do
   [loc] <- getArgs
   case loc of
-    "buyer" -> runNetwork cfg "buyer" buyer
-    "seller" -> runNetwork cfg "seller" seller
+    "buyer" -> runEff $ runNetwork cfg "buyer" buyer
+    "seller" -> runEff $ runNetwork cfg "seller" seller
   return ()
   where
     cfg =

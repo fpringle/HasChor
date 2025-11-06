@@ -5,9 +5,9 @@ module Main where
 
 import Choreography (mkHttpConfig, runChoreography)
 import Choreography.Choreo
-import Choreography.Location
+import Choreography.Location hiding (unwrap)
 import Data.Proxy
-import Data.Time
+import Effectful
 import System.Environment
 import System.Random
 
@@ -30,18 +30,18 @@ alice = Proxy
 bob :: Proxy "bob"
 bob = Proxy
 
-diffieHellman :: Choreo IO (Integer @ "alice", Integer @ "bob")
+diffieHellman :: (Choreo :> es, IOE :> es) => Eff es (Integer @ "alice", Integer @ "bob")
 diffieHellman = do
   -- wait for alice to initiate the process
-  alice `locally` \unwrap -> do
-    putStrLn "enter to start key exchange..."
-    getLine
-  bob `locally` \unwrap -> do
-    putStrLn "waiting for alice to initiate key exchange"
+  alice `locally` \_ -> do
+    liftIO $ putStrLn "enter to start key exchange..."
+    liftIO getLine
+  bob `locally` \_ -> do
+    liftIO $ putStrLn "waiting for alice to initiate key exchange"
 
   -- alice picks p and g and sends them to bob
   pa <-
-    alice `locally` \unwrap -> do
+    alice `locally` \_ -> do
       x <- randomRIO (200, 1000 :: Int)
       return $ primeNums !! x
   pb <- (alice, pa) ~> bob
@@ -49,8 +49,8 @@ diffieHellman = do
   gb <- (alice, ga) ~> bob
 
   -- alice and bob select secrets
-  a <- alice `locally` \unwrap -> do randomRIO (200, 1000 :: Integer)
-  b <- bob `locally` \unwrap -> do randomRIO (200, 1000 :: Integer)
+  a <- alice `locally` \_ -> do randomRIO (200, 1000 :: Integer)
+  b <- bob `locally` \_ -> do randomRIO (200, 1000 :: Integer)
 
   -- alice and bob computes numbers that they exchange
   a' <- alice `locally` \unwrap -> do return $ unwrap ga ^ unwrap a `mod` unwrap pa
@@ -65,22 +65,22 @@ diffieHellman = do
     alice `locally` \unwrap ->
       let s = unwrap b'' ^ unwrap a `mod` unwrap pa
       in  do
-            putStrLn ("alice's shared key: " ++ show s)
+            liftIO $ putStrLn ("alice's shared key: " ++ show s)
             return s
   s2 <-
     bob `locally` \unwrap ->
       let s = unwrap a'' ^ unwrap b `mod` unwrap pb
       in  do
-            putStrLn ("bob's shared key: " ++ show s)
+            liftIO $ putStrLn ("bob's shared key: " ++ show s)
             return s
   return (s1, s2)
 
 main :: IO ()
 main = do
   [loc] <- getArgs
-  x <- case loc of
-    "alice" -> runChoreography config diffieHellman "alice"
-    "bob" -> runChoreography config diffieHellman "bob"
+  case loc of
+    "alice" -> runEff $ runChoreography config diffieHellman "alice"
+    "bob" -> runEff $ runChoreography config diffieHellman "bob"
   return ()
   where
     config =

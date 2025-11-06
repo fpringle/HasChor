@@ -7,17 +7,13 @@ module Main where
 
 import Choreography (runChoreography)
 import Choreography.Choreo
-import Choreography.Location
+import Choreography.Location hiding (unwrap)
 import Choreography.Network.Http
-import Control.Concurrent (threadDelay)
-import Control.Monad
 import Data.IORef
-import Data.Map (Map, (!))
+import Data.Map (Map)
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe, isJust)
 import Data.Proxy
-import GHC.IORef (IORef (IORef))
-import GHC.TypeLits (KnownSymbol)
+import Effectful
 import System.Environment
 
 client :: Proxy "client"
@@ -66,9 +62,10 @@ handleRequest request stateRef = case request of
  If the request is a `PUT`, it will forward the request to the backup node.
 -}
 kvs ::
+  (Choreo :> es, IOE :> es) =>
   Request @ "client" ->
   (IORef State @ "primary", IORef State @ "backup") ->
-  Choreo IO (Response @ "client")
+  Eff es (Response @ "client")
 kvs request (primaryStateRef, backupStateRef) = do
   -- send request to the primary node
   request' <- (client, request) ~> primary
@@ -80,7 +77,7 @@ kvs request (primaryStateRef, backupStateRef) = do
       request'' <- (primary, request') ~> backup
       ack <-
         backup `locally` \unwrap -> do
-          handleRequest (unwrap request'') (unwrap backupStateRef)
+          liftIO $ handleRequest (unwrap request'') (unwrap backupStateRef)
       (backup, ack) ~> primary
       return ()
     _ -> do
@@ -89,7 +86,7 @@ kvs request (primaryStateRef, backupStateRef) = do
   -- process request on the primary node
   response <-
     primary `locally` \unwrap ->
-      handleRequest (unwrap request') (unwrap primaryStateRef)
+      liftIO $ handleRequest (unwrap request') (unwrap primaryStateRef)
 
   -- send response to client
   (primary, response) ~> client
@@ -97,26 +94,26 @@ kvs request (primaryStateRef, backupStateRef) = do
 {- | `mainChoreo` is a choreography that serves as the entry point of the program.
  It initializes the state and loops forever.
 -}
-mainChoreo :: Choreo IO ()
+mainChoreo :: forall es. (Choreo :> es, IOE :> es) => Eff es ()
 mainChoreo = do
-  primaryStateRef <- primary `locally` \_ -> newIORef (Map.empty :: State)
-  backupStateRef <- backup `locally` \_ -> newIORef (Map.empty :: State)
+  primaryStateRef <- primary `locally` \_ -> liftIO $ newIORef (Map.empty :: State)
+  backupStateRef <- backup `locally` \_ -> liftIO $ newIORef (Map.empty :: State)
   loop (primaryStateRef, backupStateRef)
   where
-    loop :: (IORef State @ "primary", IORef State @ "backup") -> Choreo IO ()
+    loop :: (IORef State @ "primary", IORef State @ "backup") -> Eff es ()
     loop stateRefs = do
-      request <- client `locally` const readRequest
+      request <- client `locally` \_ -> liftIO readRequest
       response <- kvs request stateRefs
-      client `locally` \unwrap -> do putStrLn ("> " ++ show (unwrap response))
+      client `locally` \unwrap -> do liftIO $ putStrLn ("> " ++ show (unwrap response))
       loop stateRefs
 
 main :: IO ()
 main = do
   [loc] <- getArgs
   case loc of
-    "client" -> runChoreography config mainChoreo "client"
-    "primary" -> runChoreography config mainChoreo "primary"
-    "backup" -> runChoreography config mainChoreo "backup"
+    "client" -> runEff $ runChoreography config mainChoreo "client"
+    "primary" -> runEff $ runChoreography config mainChoreo "primary"
+    "backup" -> runEff $ runChoreography config mainChoreo "backup"
   return ()
   where
     config =

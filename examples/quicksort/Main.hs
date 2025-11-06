@@ -6,13 +6,12 @@ module Main where
 
 import Choreography (runChoreography)
 import Choreography.Choreo
-import Choreography.Location
+import Choreography.Location hiding (unwrap)
 import Choreography.Network.Local
-import Control.Concurrent.Async (async, mapConcurrently_, wait)
+import Control.Concurrent.Async (mapConcurrently_)
 import Data.Proxy
-import Data.Time
+import Effectful
 import GHC.TypeLits (KnownSymbol)
-import System.Environment
 
 primary :: Proxy "primary"
 primary = Proxy
@@ -23,7 +22,13 @@ worker1 = Proxy
 worker2 :: Proxy "worker2"
 worker2 = Proxy
 
-quicksort :: (KnownSymbol a, KnownSymbol b, KnownSymbol c) => Proxy a -> Proxy b -> Proxy c -> [Int] @ a -> Choreo IO ([Int] @ a)
+quicksort ::
+  (KnownSymbol a, KnownSymbol b, KnownSymbol c, Choreo :> es) =>
+  Proxy a ->
+  Proxy b ->
+  Proxy c ->
+  [Int] @ a ->
+  Eff es ([Int] @ a)
 quicksort a b c lst = do
   isEmpty <- a `locally` \unwrap -> pure (null (unwrap lst))
   cond (a, isEmpty) \case
@@ -38,19 +43,19 @@ quicksort a b c lst = do
       bigger'' <- (c, bigger') ~> a
       a `locally` \unwrap -> pure $ unwrap smaller'' ++ [head (unwrap lst)] ++ unwrap bigger''
 
-mainChoreo :: Choreo IO ()
+mainChoreo :: (Choreo :> es, IOE :> es) => Eff es ()
 mainChoreo = do
-  lst <- primary `locally` \unwrap -> do return [1, 6, 5, 3, 4, 2, 7, 8]
+  lst <- primary `locally` \_ -> do return [1, 6, 5, 3, 4, 2, 7, 8]
   sorted <- quicksort primary worker1 worker2 lst
   primary `locally` \unwrap -> do
-    print (unwrap sorted)
+    liftIO $ print (unwrap sorted)
     return ()
   return ()
 
 main :: IO ()
 main = do
   config <- mkLocalConfig locs
-  mapConcurrently_ (runChoreography config mainChoreo) locs
+  mapConcurrently_ (runEff . runChoreography config mainChoreo) locs
   return ()
   where
     locs = ["primary", "worker1", "worker2"]
