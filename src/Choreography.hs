@@ -27,6 +27,8 @@ module Choreography
   , Port
   , HttpConfig
   , mkHttpConfig
+  , defToUrlPiece
+  , defParseUrlPiece
 
     -- * Running choreographies
   , runChoreo
@@ -38,10 +40,9 @@ import Choreography.Choreo
 import Choreography.Location
 import Choreography.Network
 import Choreography.Network.Http
-import Choreography.Network.Local
 import Control.Monad.IO.Class
-import Data.Proxy
+import Data.Singletons
 
 -- | Run a choreography with a message transport backend.
-runChoreography :: (Backend config, MonadIO m) => config -> Choreo m a -> LocTm -> m a
+runChoreography :: (Backend k config, SingKind k, Eq (Demote k), MonadIO m) => config -> Choreo k m a -> LocTm k -> m a
 runChoreography cfg choreo l = runNetwork cfg l (epp choreo l)

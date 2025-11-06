@@ -12,47 +12,47 @@ import Control.Monad.IO.Class
 -- * The Network monad
 
 -- | Effect signature for the `Network` monad.
-data NetworkSig m a where
+data NetworkSig k m a where
   -- | Local computation.
   Run ::
     m a ->
-    NetworkSig m a
+    NetworkSig k m a
   -- | Sending.
   Send ::
     Show a =>
     a ->
-    LocTm ->
-    NetworkSig m ()
+    LocTm k ->
+    NetworkSig k m ()
   -- | Receiving.
   Recv ::
     Read a =>
-    LocTm ->
-    NetworkSig m a
+    LocTm k ->
+    NetworkSig k m a
   -- | Broadcasting.
   BCast ::
     Show a =>
     a ->
-    NetworkSig m ()
+    NetworkSig k m ()
 
 -- | Monad that represents network programs.
-type Network m = Freer (NetworkSig m)
+type Network k m = Freer (NetworkSig k m)
 
 -- * Network operations
 
 -- | Perform a local computation.
-run :: m a -> Network m a
+run :: m a -> Network k m a
 run m = toFreer $ Run m
 
 -- | Send a message to a receiver.
-send :: Show a => a -> LocTm -> Network m ()
+send :: Show a => a -> LocTm k -> Network k m ()
 send a l = toFreer $ Send a l
 
 -- | Receive a message from a sender.
-recv :: Read a => LocTm -> Network m a
+recv :: Read a => LocTm k -> Network k m a
 recv l = toFreer $ Recv l
 
 -- | Broadcast a message to all participants.
-broadcast :: Show a => a -> Network m ()
+broadcast :: Show a => a -> Network k m ()
 broadcast a = toFreer $ BCast a
 
 -- * Message transport backends
@@ -61,5 +61,5 @@ broadcast a = toFreer $ BCast a
  carries necessary bookkeeping information, then defines @c@ as an instance
  of `Backend` and provides a `runNetwork` function.
 -}
-class Backend c where
-  runNetwork :: MonadIO m => c -> LocTm -> Network m a -> m a
+class Backend k c where
+  runNetwork :: MonadIO m => c -> LocTm k -> Network k m a -> m a

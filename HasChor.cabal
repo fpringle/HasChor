@@ -29,7 +29,19 @@ source-repository this
     location: https://github.com/gshen42/HasChor
     tag:      v0.1.0.1
 
+common warnings
+    ghc-options: -Wall -Wno-unused-do-bind -threaded -Wredundant-constraints
+
+common deps
+    build-depends:
+        , singletons
+        , singletons-th
+        , hashable
+        , http-api-data
+        , text
+
 library
+    import:           warnings, deps
     hs-source-dirs:   src
     default-language: GHC2021
     exposed-modules:
