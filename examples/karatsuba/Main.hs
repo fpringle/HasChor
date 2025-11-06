@@ -1,27 +1,30 @@
 {-# LANGUAGE BlockArguments #-}
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE DeriveAnyClass #-}
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TypeFamilies #-}
 
 module Main where
 
-import Choreography (runChoreography)
-import Choreography.Choreo
-import Choreography.Location hiding (unwrap)
+import Choreography
 import Choreography.Network.Local
 import Control.Concurrent.Async (mapConcurrently_)
-import Data.Proxy
+import Data.Hashable
+import Data.Singletons.TH
 import Effectful
-import GHC.TypeLits (KnownSymbol)
+import GHC.Generics
 import System.Environment
+import Web.HttpApiData
 
-primary :: Proxy "primary"
-primary = Proxy
+data Party = Primary | Worker1 | Worker2
+  deriving (Show, Read, Eq, Generic, Hashable)
 
-worker1 :: Proxy "worker1"
-worker1 = Proxy
+instance FromHttpApiData Party where parseUrlPiece = defParseUrlPiece
 
-worker2 :: Proxy "worker2"
-worker2 = Proxy
+instance ToHttpApiData Party where toUrlPiece = defToUrlPiece
+
+genSingletons [''Party]
 
 data KaratsubaNums = KaratsubaNums
   { splitter :: Integer
@@ -32,10 +35,10 @@ data KaratsubaNums = KaratsubaNums
   }
 
 karatsuba ::
-  (KnownSymbol a, KnownSymbol b, KnownSymbol c, Choreo :> es) =>
-  Proxy a ->
-  Proxy b ->
-  Proxy c ->
+  (Choreo Party :> es) =>
+  SParty a ->
+  SParty b ->
+  SParty c ->
   (Integer @ a) ->
   (Integer @ a) ->
   Eff es (Integer @ a)
@@ -74,12 +77,12 @@ karatsuba a b c n1 n2 = do
               h2 = n2 `div` splitter
               l2 = n2 `mod` splitter
 
-mainChoreo :: (Choreo :> es, IOE :> es) => Integer -> Integer -> Eff es ()
+mainChoreo :: (Choreo Party :> es, IOE :> es) => Integer -> Integer -> Eff es ()
 mainChoreo n1 n2 = do
-  n1 <- primary `locally` \_ -> return n1
-  n2 <- primary `locally` \_ -> return n2
-  result <- karatsuba primary worker1 worker2 n1 n2
-  primary `locally` \unwrap -> do
+  n1 <- SPrimary `locally` \_ -> return n1
+  n2 <- SPrimary `locally` \_ -> return n2
+  result <- karatsuba SPrimary SWorker1 SWorker2 n1 n2
+  SPrimary `locally` \unwrap -> do
     liftIO $ print (unwrap result)
     return ()
   return ()
@@ -91,4 +94,4 @@ main = do
   mapConcurrently_ (runEff . runChoreography config (mainChoreo n1 n2)) locs
   return ()
   where
-    locs = ["primary", "worker1", "worker2"]
+    locs = [Primary, Worker1, Worker2]

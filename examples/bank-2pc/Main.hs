@@ -2,6 +2,8 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TypeFamilies #-}
 
 module Main where
 
@@ -9,23 +11,29 @@ import Choreography.Choreo
 import Choreography.Location hiding (unwrap)
 import Data.List.Split (splitOn)
 import Data.Maybe (mapMaybe)
-import Data.Proxy
+import Data.Singletons
+import Data.Singletons.TH
 import Effectful
 import Text.Read (readMaybe)
 
-client :: Proxy "client"
-client = Proxy
+data Party = Client | Coordinator | Alice | Bob
+  deriving (Show, Eq)
 
-coordinator :: Proxy "coordinator"
-coordinator = Proxy
+genSingletons [''Party]
 
-alice :: Proxy "alice"
-alice = Proxy
+client :: Sing 'Client
+client = sing
 
-bob :: Proxy "bob"
-bob = Proxy
+coordinator :: Sing 'Coordinator
+coordinator = sing
 
-type State = (Int @ "alice", Int @ "bob")
+alice :: Sing 'Alice
+alice = sing
+
+bob :: Sing 'Bob
+bob = sing
+
+type State = (Int @ 'Alice, Int @ 'Bob)
 
 type Action = (String, Int)
 
@@ -59,10 +67,10 @@ parse s = tx
  Otherwise, it will keep the state unchanged.
 -}
 handleTransaction ::
-  (Choreo :> es) =>
+  (Choreo Party :> es) =>
   State ->
-  Transaction @ "coordinator" ->
-  Eff es (Bool @ "coordinator", State)
+  Transaction @ 'Coordinator ->
+  Eff es (Bool @ 'Coordinator, State)
 handleTransaction (aliceBalance, bobBalance) tx = do
   -- Voting Phase
   txa <- (coordinator, tx) ~> alice
@@ -83,7 +91,7 @@ handleTransaction (aliceBalance, bobBalance) tx = do
       return (canCommit, (aliceBalance, bobBalance))
 
 -- | `bank` loops forever and handles transactions.
-bank :: (Choreo :> es, IOE :> es) => State -> Eff es ()
+bank :: (Choreo Party :> es, IOE :> es) => State -> Eff es ()
 bank state = do
   client `locally` \_ -> do
     liftIO $ putStrLn "Command? (alice|bob {amount};)+"
@@ -98,7 +106,7 @@ bank state = do
   return ()
 
 -- | `startBank` is a choreography that initializes the states and starts the bank application.
-startBank :: (Choreo :> es, IOE :> es) => Eff es ()
+startBank :: (Choreo Party :> es, IOE :> es) => Eff es ()
 startBank = do
   aliceBalance <- alice `locally` \_ -> do return 0
   bobBalance <- bob `locally` \_ -> do return 0

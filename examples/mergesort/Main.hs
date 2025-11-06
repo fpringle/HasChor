@@ -1,6 +1,9 @@
 {-# LANGUAGE BlockArguments #-}
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE DeriveAnyClass #-}
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TypeFamilies #-}
 
 module Main where
 
@@ -8,30 +11,32 @@ import Choreography (runChoreography)
 import Choreography.Choreo
 import Choreography.Location hiding (unwrap)
 import Choreography.Network.Http
-import Data.Proxy
+import Data.Hashable
+import Data.Singletons.TH
 import Effectful
-import GHC.TypeLits (KnownSymbol)
+import GHC.Generics
 import System.Environment
+import Web.HttpApiData
 
 divide :: [a] -> ([a], [a])
 divide xs = splitAt lhx xs
   where
     lhx = length xs `div` 2
 
-primary :: Proxy "primary"
-primary = Proxy
+data Party = Primary | Worker1 | Worker2
+  deriving (Show, Read, Eq, Generic, Hashable)
 
-worker1 :: Proxy "worker1"
-worker1 = Proxy
+instance FromHttpApiData Party where parseUrlPiece = defParseUrlPiece
 
-worker2 :: Proxy "worker2"
-worker2 = Proxy
+instance ToHttpApiData Party where toUrlPiece = defToUrlPiece
+
+genSingletons [''Party]
 
 sort ::
-  (KnownSymbol a, KnownSymbol b, KnownSymbol c, Choreo :> es) =>
-  Proxy a ->
-  Proxy b ->
-  Proxy c ->
+  (Choreo Party :> es) =>
+  SParty a ->
+  SParty b ->
+  SParty c ->
   ([Int] @ a) ->
   Eff es ([Int] @ a)
 sort a b c lst = do
@@ -51,10 +56,10 @@ sort a b c lst = do
       return lst
 
 merge ::
-  (KnownSymbol a, KnownSymbol b, KnownSymbol c, Choreo :> es) =>
-  Proxy a ->
-  Proxy b ->
-  Proxy c ->
+  (Choreo Party :> es) =>
+  SParty a ->
+  SParty b ->
+  SParty c ->
   [Int] @ b ->
   [Int] @ c ->
   Eff es ([Int] @ a)
@@ -88,11 +93,11 @@ merge a b c lhs rhs = do
     False -> do
       (c, rhs) ~> a
 
-mainChoreo :: (Choreo :> es, IOE :> es) => Eff es ()
+mainChoreo :: (Choreo Party :> es, IOE :> es) => Eff es ()
 mainChoreo = do
-  lst <- primary `locally` \_ -> do return [1, 6, 5, 3, 4, 2, 7, 8]
-  sorted <- sort primary worker1 worker2 lst
-  primary `locally` \unwrap -> do
+  lst <- SPrimary `locally` \_ -> do return [1, 6, 5, 3, 4, 2, 7, 8]
+  sorted <- sort SPrimary SWorker1 SWorker2 lst
+  SPrimary `locally` \unwrap -> do
     liftIO $ print (unwrap sorted)
     return ()
   return ()
@@ -101,14 +106,14 @@ main :: IO ()
 main = do
   [loc] <- getArgs
   case loc of
-    "primary" -> runEff $ runChoreography config mainChoreo "primary"
-    "worker1" -> runEff $ runChoreography config mainChoreo "worker1"
-    "worker2" -> runEff $ runChoreography config mainChoreo "worker2"
+    "primary" -> runEff $ runChoreography config mainChoreo Primary
+    "worker1" -> runEff $ runChoreography config mainChoreo Worker1
+    "worker2" -> runEff $ runChoreography config mainChoreo Worker2
   return ()
   where
     config =
       mkHttpConfig
-        [ ("primary", ("localhost", 3000))
-        , ("worker1", ("localhost", 4000))
-        , ("worker2", ("localhost", 5000))
+        [ (Primary, ("localhost", 3000))
+        , (Worker1, ("localhost", 4000))
+        , (Worker2, ("localhost", 5000))
         ]

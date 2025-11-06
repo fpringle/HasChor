@@ -1,42 +1,50 @@
 {-# LANGUAGE BlockArguments #-}
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE DeriveAnyClass #-}
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TypeFamilies #-}
 
 module Main where
 
 import Choreography
-import Data.Proxy
+import Data.Hashable
+import Data.Singletons.TH
 import Data.Time
 import Effectful
-import GHC.TypeLits
+import GHC.Generics
 import System.Environment
+import Web.HttpApiData
 
-buyer :: Proxy "buyer"
-buyer = Proxy
+data Party = Buyer | Seller
+  deriving (Show, Read, Eq, Generic, Hashable)
 
-seller :: Proxy "seller"
-seller = Proxy
+instance FromHttpApiData Party where parseUrlPiece = defParseUrlPiece
+
+instance ToHttpApiData Party where toUrlPiece = defToUrlPiece
+
+genSingletons [''Party]
 
 {- | `bookseller` is a choreography that implements the bookseller protocol.
  This version takes the name of the buyer as a parameter (`someBuyer`).
 -}
-bookseller :: (Choreo :> es, IOE :> es) => KnownSymbol a => Proxy a -> Eff es (Maybe Day @ a)
+bookseller :: (Choreo Party :> es, IOE :> es) => SParty p -> Eff es (Maybe Day @ p)
 bookseller someBuyer = do
   -- the buyer reads the title of the book and sends it to the seller
   title <-
-    ( buyer
+    ( SBuyer
       , \_ -> do
           liftIO $ putStrLn "Enter the title of the book to buy"
           liftIO getLine
       )
-      ~~> seller
+      ~~> SSeller
 
   -- the seller checks the price of the book and sends it to the buyer
-  price <- (seller, \un -> return $ priceOf (un title)) ~~> someBuyer
+  price <- (SSeller, \un -> return $ priceOf (un title)) ~~> someBuyer
 
   cond' (someBuyer, \un -> return $ un price < budget) \case
     True -> do
-      deliveryDate <- (seller, \un -> return $ deliveryDateOf (un title)) ~~> someBuyer
+      deliveryDate <- (SSeller, \un -> return $ deliveryDateOf (un title)) ~~> someBuyer
 
       someBuyer `locally` \un -> do
         liftIO . putStrLn $ "The book will be delivered on " ++ show (un deliveryDate)
@@ -61,14 +69,14 @@ main :: IO ()
 main = do
   [loc] <- getArgs
   case loc of
-    "buyer" -> runEff $ runChoreography cfg choreo "buyer"
-    "seller" -> runEff $ runChoreography cfg choreo "seller"
+    "buyer" -> runEff $ runChoreography cfg choreo Buyer
+    "seller" -> runEff $ runChoreography cfg choreo Seller
   return ()
   where
-    choreo = bookseller buyer
+    choreo = bookseller SBuyer
 
     cfg =
       mkHttpConfig
-        [ ("buyer", ("localhost", 4242))
-        , ("seller", ("localhost", 4343))
+        [ (Buyer, ("localhost", 4242))
+        , (Seller, ("localhost", 4343))
         ]

@@ -1,34 +1,52 @@
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE DeriveAnyClass #-}
+{-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TypeFamilies #-}
+
 module Main where
 
 import Choreography.Network
 import Choreography.Network.Http
+import Data.Hashable
+import Data.Singletons.TH
 import Data.Time
 import Effectful
+import GHC.Generics
 import System.Environment
+import Web.HttpApiData
 
-buyer :: (Network :> es, IOE :> es) => Eff es ()
+data Party = Buyer | Seller
+  deriving (Show, Read, Eq, Generic, Hashable)
+
+instance FromHttpApiData Party where parseUrlPiece = defParseUrlPiece
+
+instance ToHttpApiData Party where toUrlPiece = defToUrlPiece
+
+genSingletons [''Party]
+
+buyer :: (Network Party :> es, IOE :> es) => Eff es ()
 buyer = do
   run $ liftIO $ putStrLn "Enter the title of the book to buy:"
   title <- run $ liftIO getLine
-  send title "seller"
-  price <- recv "seller"
+  send title Seller
+  price <- recv Seller
   if price < budget
     then do
-      send True "seller"
-      (deliveryDate :: Day) <- recv "seller"
+      send True Seller
+      (deliveryDate :: Day) <- recv Seller
       run $ liftIO $ putStrLn ("The book will be delivered on " ++ show deliveryDate)
     else do
-      send False "seller"
+      send False Seller
       run $ liftIO $ putStrLn "The book's price is out of the budget"
 
-seller :: (Network :> es) => Eff es ()
+seller :: (Network Party :> es) => Eff es ()
 seller = do
-  title <- recv "buyer"
-  send (priceOf title) "buyer"
-  decision <- recv "buyer"
+  title <- recv Buyer
+  send (priceOf title) Buyer
+  decision <- recv Buyer
   if decision
     then do
-      send (deliveryDateOf title) "buyer"
+      send (deliveryDateOf title) Buyer
     else do
       return ()
 
@@ -47,12 +65,12 @@ main :: IO ()
 main = do
   [loc] <- getArgs
   case loc of
-    "buyer" -> runEff $ runNetwork cfg "buyer" buyer
-    "seller" -> runEff $ runNetwork cfg "seller" seller
+    "buyer" -> runEff $ runNetwork cfg Buyer buyer
+    "seller" -> runEff $ runNetwork cfg Seller seller
   return ()
   where
     cfg =
-      mkHttpConfig
-        [ ("buyer", ("localhost", 4242))
-        , ("seller", ("localhost", 4343))
+      mkHttpConfig @Party
+        [ (Buyer, ("localhost", 4242))
+        , (Seller, ("localhost", 4343))
         ]

@@ -1,6 +1,9 @@
 {-# LANGUAGE BlockArguments #-}
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE DeriveAnyClass #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TypeFamilies #-}
 
 module Main where
 
@@ -8,18 +11,24 @@ import Choreography (runChoreography)
 import Choreography.Choreo
 import Choreography.Location hiding (unwrap)
 import Choreography.Network.Http
+import Data.Hashable
 import Data.IORef
 import Data.Map (Map)
 import Data.Map qualified as Map
-import Data.Proxy
+import Data.Singletons.TH
 import Effectful
+import GHC.Generics
 import System.Environment
+import Web.HttpApiData
 
-client :: Proxy "client"
-client = Proxy
+data Party = Client | Server
+  deriving (Show, Read, Eq, Generic, Hashable)
 
-server :: Proxy "server"
-server = Proxy
+instance FromHttpApiData Party where parseUrlPiece = defParseUrlPiece
+
+instance ToHttpApiData Party where toUrlPiece = defToUrlPiece
+
+genSingletons [''Party]
 
 type State = Map String String
 
@@ -56,45 +65,45 @@ handleRequest request stateRef = case request of
 
 -- | `kvs` is a choreography that processes a single request located at the client and returns the response.
 kvs ::
-  (Choreo :> es, IOE :> es) =>
-  Request @ "client" ->
-  IORef State @ "server" ->
-  Eff es (Response @ "client")
+  (Choreo Party :> es, IOE :> es) =>
+  Request @ 'Client ->
+  IORef State @ 'Server ->
+  Eff es (Response @ 'Client)
 kvs request stateRef = do
   -- send the request to the server
-  request' <- (client, request) ~> server
+  request' <- (SClient, request) ~> SServer
   -- the server handles the response and creates a response
   response <-
-    server `locally` \unwrap ->
+    SServer `locally` \unwrap ->
       liftIO $ handleRequest (unwrap request') (unwrap stateRef)
   -- send the response back to the client
-  (server, response) ~> client
+  (SServer, response) ~> SClient
 
 {- | `mainChoreo` is a choreography that serves as the entry point of the program.
  It initializes the state and loops forever.
 -}
-mainChoreo :: forall es. (Choreo :> es, IOE :> es) => Eff es ()
+mainChoreo :: forall es. (Choreo Party :> es, IOE :> es) => Eff es ()
 mainChoreo = do
-  stateRef <- server `locally` \_ -> liftIO $ newIORef (Map.empty :: State)
+  stateRef <- SServer `locally` \_ -> liftIO $ newIORef (Map.empty :: State)
   loop stateRef
   where
-    loop :: IORef State @ "server" -> Eff es ()
+    loop :: IORef State @ 'Server -> Eff es ()
     loop stateRef = do
-      request <- client `locally` \_ -> liftIO readRequest
+      request <- SClient `locally` \_ -> liftIO readRequest
       response <- kvs request stateRef
-      client `locally` \unwrap -> do liftIO $ putStrLn ("> " ++ show (unwrap response))
+      SClient `locally` \unwrap -> do liftIO $ putStrLn ("> " ++ show (unwrap response))
       loop stateRef
 
 main :: IO ()
 main = do
   [loc] <- getArgs
   case loc of
-    "client" -> runEff $ runChoreography config mainChoreo "client"
-    "server" -> runEff $ runChoreography config mainChoreo "server"
+    "client" -> runEff $ runChoreography config mainChoreo Client
+    "server" -> runEff $ runChoreography config mainChoreo Server
   return ()
   where
     config =
       mkHttpConfig
-        [ ("client", ("localhost", 3000))
-        , ("server", ("localhost", 4000))
+        [ (Client, ("localhost", 3000))
+        , (Server, ("localhost", 4000))
         ]

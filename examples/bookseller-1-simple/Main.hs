@@ -1,76 +1,85 @@
 {-# LANGUAGE BlockArguments #-}
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE DeriveAnyClass #-}
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TypeFamilies #-}
 
 module Main where
 
 import Choreography
-import Data.Proxy
+import Data.Hashable
+import Data.Singletons.TH
 import Data.Time
 import Effectful
+import GHC.Generics
 import System.Environment
+import Web.HttpApiData
 
-buyer :: Proxy "buyer"
-buyer = Proxy
+data Party = Buyer | Seller
+  deriving (Show, Read, Eq, Generic, Hashable)
 
-seller :: Proxy "seller"
-seller = Proxy
+instance FromHttpApiData Party where parseUrlPiece = defParseUrlPiece
+
+instance ToHttpApiData Party where toUrlPiece = defToUrlPiece
+
+genSingletons [''Party]
 
 -- | `bookseller` is a choreography that implements the bookseller protocol.
-bookseller :: (Choreo :> es, IOE :> es) => Eff es (Maybe Day @ "buyer")
+bookseller :: (Choreo Party :> es, IOE :> es) => Eff es (Maybe Day @ 'Buyer)
 bookseller = do
   -- the buyer node prompts the user to enter the title of the book to buy
   title <-
-    buyer `locally` \_ -> do
+    SBuyer `locally` \_ -> do
       liftIO $ putStrLn "Enter the title of the book to buy"
       liftIO getLine
   -- the buyer sends the title to the seller
-  title' <- (buyer, title) ~> seller
+  title' <- (SBuyer, title) ~> SSeller
 
   -- the seller checks the price of the book
-  price <- seller `locally` \un -> return $ priceOf (un title')
+  price <- SSeller `locally` \un -> return $ priceOf (un title')
   -- the seller sends back the price of the book to the buyer
-  price' <- (seller, price) ~> buyer
+  price' <- (SSeller, price) ~> SBuyer
 
   -- the buyer decides whether to buy the book or not
-  decision <- buyer `locally` \un -> return $ un price' < budget
+  decision <- SBuyer `locally` \un -> return $ un price' < budget
 
   -- if the buyer decides to buy the book, the seller sends the delivery date to the buyer
-  cond (buyer, decision) \case
+  cond (SBuyer, decision) \case
     True -> do
-      deliveryDate <- seller `locally` \un -> return $ deliveryDateOf (un title')
-      deliveryDate' <- (seller, deliveryDate) ~> buyer
+      deliveryDate <- SSeller `locally` \un -> return $ deliveryDateOf (un title')
+      deliveryDate' <- (SSeller, deliveryDate) ~> SBuyer
 
-      buyer `locally` \un -> do
+      SBuyer `locally` \un -> do
         liftIO . putStrLn $ "The book will be delivered on " ++ show (un deliveryDate')
         return $ Just (un deliveryDate')
     False -> do
-      buyer `locally` \_ -> do
+      SBuyer `locally` \_ -> do
         liftIO $ putStrLn "The book's price is out of the budget"
         return Nothing
 
 -- `bookseller'` is a simplified version of `bookseller` that utilizes `~~>`
-bookseller' :: (Choreo :> es, IOE :> es) => Eff es (Maybe Day @ "buyer")
+bookseller' :: (Choreo Party :> es, IOE :> es) => Eff es (Maybe Day @ 'Buyer)
 bookseller' = do
   title <-
-    ( buyer
+    ( SBuyer
       , \_ -> do
           liftIO $ putStrLn "Enter the title of the book to buy"
           liftIO getLine
       )
-      ~~> seller
+      ~~> SSeller
 
-  price <- (seller, \un -> return $ priceOf (un title)) ~~> buyer
+  price <- (SSeller, \un -> return $ priceOf (un title)) ~~> SBuyer
 
-  cond' (buyer, \un -> return $ un price < budget) \case
+  cond' (SBuyer, \un -> return $ un price < budget) \case
     True -> do
-      deliveryDate <- (seller, \un -> return $ deliveryDateOf (un title)) ~~> buyer
+      deliveryDate <- (SSeller, \un -> return $ deliveryDateOf (un title)) ~~> SBuyer
 
-      buyer `locally` \un -> do
+      SBuyer `locally` \un -> do
         liftIO . putStrLn $ "The book will be delivered on " ++ show (un deliveryDate)
         return $ Just (un deliveryDate)
     False -> do
-      buyer `locally` \_ -> do
+      SBuyer `locally` \_ -> do
         liftIO $ putStrLn "The book's price is out of the budget"
         return Nothing
 
@@ -89,12 +98,12 @@ main :: IO ()
 main = do
   [loc] <- getArgs
   case loc of
-    "buyer" -> runEff $ runChoreography cfg bookseller' "buyer"
-    "seller" -> runEff $ runChoreography cfg bookseller' "seller"
+    "buyer" -> runEff $ runChoreography @Party cfg bookseller' Buyer
+    "seller" -> runEff $ runChoreography cfg bookseller' Seller
   return ()
   where
     cfg =
       mkHttpConfig
-        [ ("buyer", ("localhost", 4242))
-        , ("seller", ("localhost", 4343))
+        [ (Buyer, ("localhost", 4242))
+        , (Seller, ("localhost", 4343))
         ]
