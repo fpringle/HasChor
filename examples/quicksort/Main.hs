@@ -1,29 +1,30 @@
 {-# LANGUAGE BlockArguments #-}
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE DeriveAnyClass #-}
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TypeFamilies #-}
 
 module Main where
 
-import Choreography (runChoreography)
-import Choreography.Choreo
-import Choreography.Location
+import Choreography
 import Choreography.Network.Local
-import Control.Concurrent.Async (async, mapConcurrently_, wait)
-import Data.Proxy
-import Data.Time
-import GHC.TypeLits (KnownSymbol)
-import System.Environment
+import Control.Concurrent.Async (mapConcurrently_)
+import Data.Hashable
+import Data.Singletons.TH
+import GHC.Generics
+import Web.HttpApiData
 
-primary :: Proxy "primary"
-primary = Proxy
+data Party = Primary | Worker1 | Worker2
+  deriving (Show, Read, Eq, Generic, Hashable)
 
-worker1 :: Proxy "worker1"
-worker1 = Proxy
+instance FromHttpApiData Party where parseUrlPiece = defParseUrlPiece
 
-worker2 :: Proxy "worker2"
-worker2 = Proxy
+instance ToHttpApiData Party where toUrlPiece = defToUrlPiece
 
-quicksort :: (KnownSymbol a, KnownSymbol b, KnownSymbol c) => Proxy a -> Proxy b -> Proxy c -> [Int] @ a -> Choreo IO ([Int] @ a)
+genSingletons [''Party]
+
+quicksort :: SParty a -> SParty b -> SParty c -> [Int] @ a -> Choreo Party IO ([Int] @ a)
 quicksort a b c lst = do
   isEmpty <- a `locally` \unwrap -> pure (null (unwrap lst))
   cond (a, isEmpty) \case
@@ -38,11 +39,11 @@ quicksort a b c lst = do
       bigger'' <- (c, bigger') ~> a
       a `locally` \unwrap -> pure $ unwrap smaller'' ++ [head (unwrap lst)] ++ unwrap bigger''
 
-mainChoreo :: Choreo IO ()
+mainChoreo :: Choreo Party IO ()
 mainChoreo = do
-  lst <- primary `locally` \unwrap -> do return [1, 6, 5, 3, 4, 2, 7, 8]
-  sorted <- quicksort primary worker1 worker2 lst
-  primary `locally` \unwrap -> do
+  lst <- SPrimary `locally` \_ -> do return [1, 6, 5, 3, 4, 2, 7, 8]
+  sorted <- quicksort SPrimary SWorker1 SWorker2 lst
+  SPrimary `locally` \unwrap -> do
     print (unwrap sorted)
     return ()
   return ()
@@ -53,4 +54,4 @@ main = do
   mapConcurrently_ (runChoreography config mainChoreo) locs
   return ()
   where
-    locs = ["primary", "worker1", "worker2"]
+    locs = [Primary, Worker1, Worker2]

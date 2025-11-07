@@ -1,33 +1,46 @@
 {-# LANGUAGE BlockArguments #-}
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE DeriveAnyClass #-}
+{-# LANGUAGE ImpredicativeTypes #-}
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TypeFamilies #-}
 
 module Main where
 
 import Choreography
-import Control.Monad
 import Control.Monad.Trans.Class
 import Control.Monad.Trans.State
-import Data.Proxy
-import GHC.TypeLits (KnownSymbol)
+import Data.Hashable
+import Data.Singletons.TH
+import GHC.Generics
 import System.Environment
+import Web.HttpApiData
+
+data Party = NodeA | NodeB | NodeC | NodeD
+  deriving (Show, Read, Eq, Generic, Hashable)
+
+instance FromHttpApiData Party where parseUrlPiece = defParseUrlPiece
+
+instance ToHttpApiData Party where toUrlPiece = defToUrlPiece
+
+genSingletons [''Party]
 
 -- an edge of the ring is represented as a tuple of two locaitons l and l' where
 -- l is on the left of l'
 data Edge
   = forall l l'.
-    (KnownSymbol l, KnownSymbol l') =>
-    Edge (Proxy l) (Proxy l')
+    Edge (SParty l) (SParty l')
 
 -- a ring is a sequence of edges
 type Ring = [Edge]
 
 type Label = Int
 
-ringLeader :: Ring -> Choreo (StateT Label IO) ()
+ringLeader :: Ring -> Choreo Party (StateT Label IO) ()
 ringLeader ring = loop ring
   where
-    loop :: Ring -> Choreo (StateT Label IO) ()
+    loop :: Ring -> Choreo Party (StateT Label IO) ()
     loop [] = loop ring
     loop (x : xs) = do
       finished <- talkToRight x
@@ -35,7 +48,7 @@ ringLeader ring = loop ring
         then return ()
         else loop xs
 
-    talkToRight :: Edge -> Choreo (StateT Label IO) Bool
+    talkToRight :: Edge -> Choreo Party (StateT Label IO) Bool
     talkToRight (Edge left right) = do
       labelLeft <- (left, const get) ~~> right
       labelRight <- right `locally` const get
@@ -52,23 +65,11 @@ ringLeader ring = loop ring
           right `locally` \un -> put (max (un labelLeft) (un labelRight))
           return False
 
-nodeA :: Proxy "A"
-nodeA = Proxy
-
-nodeB :: Proxy "B"
-nodeB = Proxy
-
-nodeC :: Proxy "C"
-nodeC = Proxy
-
-nodeD :: Proxy "D"
-nodeD = Proxy
-
 ring =
-  [ Edge nodeA nodeB
-  , Edge nodeB nodeC
-  , Edge nodeC nodeD
-  , Edge nodeD nodeA
+  [ Edge SNodeA SNodeB
+  , Edge SNodeB SNodeC
+  , Edge SNodeC SNodeD
+  , Edge SNodeD SNodeA
   ]
 
 main :: IO ()
@@ -76,13 +77,18 @@ main = do
   [loc] <- getArgs
   putStrLn "Please input a label:"
   label <- read <$> getLine
-  runStateT (runChoreography config (ringLeader ring) loc) label
+  let node = case loc of
+        "A" -> NodeA
+        "B" -> NodeB
+        "C" -> NodeC
+        "D" -> NodeD
+  runStateT (runChoreography config (ringLeader ring) node) label
   return ()
   where
     config =
       mkHttpConfig
-        [ ("A", ("localhost", 4242))
-        , ("B", ("localhost", 4343))
-        , ("C", ("localhost", 4444))
-        , ("D", ("localhost", 4545))
+        [ (NodeA, ("localhost", 4242))
+        , (NodeB, ("localhost", 4343))
+        , (NodeC, ("localhost", 4444))
+        , (NodeD, ("localhost", 4545))
         ]

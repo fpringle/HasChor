@@ -1,29 +1,31 @@
 {-# LANGUAGE BlockArguments #-}
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE DeriveAnyClass #-}
+{-# LANGUAGE ImpredicativeTypes #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TypeFamilies #-}
 
 module Main where
 
-import Choreography (runChoreography)
-import Choreography.Choreo
-import Choreography.Location
-import Choreography.Network.Http
-import Control.Concurrent (threadDelay)
-import Control.Monad
+import Choreography
+import Data.Hashable
 import Data.IORef
-import Data.Map (Map, (!))
+import Data.Map (Map)
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe, isJust)
-import Data.Proxy
-import GHC.IORef (IORef (IORef))
-import GHC.TypeLits (KnownSymbol)
+import Data.Singletons.TH
+import GHC.Generics
 import System.Environment
+import Web.HttpApiData
 
-client :: Proxy "client"
-client = Proxy
+data Party = Client | Server
+  deriving (Show, Read, Eq, Generic, Hashable)
 
-server :: Proxy "server"
-server = Proxy
+instance FromHttpApiData Party where parseUrlPiece = defParseUrlPiece
+
+instance ToHttpApiData Party where toUrlPiece = defToUrlPiece
+
+genSingletons [''Party]
 
 type State = Map String String
 
@@ -60,44 +62,44 @@ handleRequest request stateRef = case request of
 
 -- | `kvs` is a choreography that processes a single request located at the client and returns the response.
 kvs ::
-  Request @ "client" ->
-  IORef State @ "server" ->
-  Choreo IO (Response @ "client")
+  Request @ 'Client ->
+  IORef State @ 'Server ->
+  Choreo Party IO (Response @ 'Client)
 kvs request stateRef = do
   -- send the request to the server
-  request' <- (client, request) ~> server
+  request' <- (SClient, request) ~> SServer
   -- the server handles the response and creates a response
   response <-
-    server `locally` \unwrap ->
+    SServer `locally` \unwrap ->
       handleRequest (unwrap request') (unwrap stateRef)
   -- send the response back to the client
-  (server, response) ~> client
+  (SServer, response) ~> SClient
 
 {- | `mainChoreo` is a choreography that serves as the entry point of the program.
  It initializes the state and loops forever.
 -}
-mainChoreo :: Choreo IO ()
+mainChoreo :: Choreo Party IO ()
 mainChoreo = do
-  stateRef <- server `locally` \_ -> newIORef (Map.empty :: State)
+  stateRef <- SServer `locally` \_ -> newIORef (Map.empty :: State)
   loop stateRef
   where
-    loop :: IORef State @ "server" -> Choreo IO ()
+    loop :: IORef State @ 'Server -> Choreo Party IO ()
     loop stateRef = do
-      request <- client `locally` const readRequest
+      request <- SClient `locally` const readRequest
       response <- kvs request stateRef
-      client `locally` \unwrap -> do putStrLn ("> " ++ show (unwrap response))
+      SClient `locally` \unwrap -> do putStrLn ("> " ++ show (unwrap response))
       loop stateRef
 
 main :: IO ()
 main = do
   [loc] <- getArgs
   case loc of
-    "client" -> runChoreography config mainChoreo "client"
-    "server" -> runChoreography config mainChoreo "server"
+    "client" -> runChoreography config mainChoreo Client
+    "server" -> runChoreography config mainChoreo Server
   return ()
   where
     config =
       mkHttpConfig
-        [ ("client", ("localhost", 3000))
-        , ("server", ("localhost", 4000))
+        [ (Client, ("localhost", 3000))
+        , (Server, ("localhost", 4000))
         ]

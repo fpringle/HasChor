@@ -1,33 +1,34 @@
 {-# LANGUAGE BlockArguments #-}
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE DeriveAnyClass #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TypeFamilies #-}
 
 module Main where
 
-import Choreography (runChoreography)
 import Choreography.Choreo
-import Choreography.Location
+import Choreography.Location hiding (unwrap)
 import Choreography.Network.Http
+import Data.Hashable
 import Data.List.Split (splitOn)
-import Data.Maybe (catMaybes, mapMaybe)
-import Data.Proxy
-import System.Environment
+import Data.Maybe (mapMaybe)
+import Data.Singletons.TH
+import GHC.Generics
 import Text.Read (readMaybe)
+import Web.HttpApiData
 
-client :: Proxy "client"
-client = Proxy
+data Party = Client | Coordinator | Alice | Bob
+  deriving (Show, Read, Eq, Generic, Hashable)
 
-coordinator :: Proxy "coordinator"
-coordinator = Proxy
+instance FromHttpApiData Party where parseUrlPiece = defParseUrlPiece
 
-alice :: Proxy "alice"
-alice = Proxy
+instance ToHttpApiData Party where toUrlPiece = defToUrlPiece
 
-bob :: Proxy "bob"
-bob = Proxy
+genSingletons [''Party]
 
-type State = (Int @ "alice", Int @ "bob")
+type State = (Int @ 'Alice, Int @ 'Bob)
 
 type Action = (String, Int)
 
@@ -60,46 +61,46 @@ parse s = tx
  If the transaction is committed, it will update the state.
  Otherwise, it will keep the state unchanged.
 -}
-handleTransaction :: State -> Transaction @ "coordinator" -> Choreo IO (Bool @ "coordinator", State)
+handleTransaction :: State -> Transaction @ 'Coordinator -> Choreo Party IO (Bool @ 'Coordinator, State)
 handleTransaction (aliceBalance, bobBalance) tx = do
   -- Voting Phase
-  txa <- (coordinator, tx) ~> alice
-  voteAlice <- (alice, \unwrap -> do { return $ fst $ validate "alice" (unwrap aliceBalance) (unwrap txa) }) ~~> coordinator
-  txb <- (coordinator, tx) ~> bob
-  voteBob <- (bob, \unwrap -> do { return $ fst $ validate "bob" (unwrap bobBalance) (unwrap txb) }) ~~> coordinator
+  txa <- (SCoordinator, tx) ~> SAlice
+  voteAlice <- (SAlice, \unwrap -> do { return $ fst $ validate "alice" (unwrap aliceBalance) (unwrap txa) }) ~~> SCoordinator
+  txb <- (SCoordinator, tx) ~> SBob
+  voteBob <- (SBob, \unwrap -> do { return $ fst $ validate "bob" (unwrap bobBalance) (unwrap txb) }) ~~> SCoordinator
 
   -- Check if the transaction can be committed
-  canCommit <- coordinator `locally` \unwrap -> do return $ unwrap voteAlice && unwrap voteBob
+  canCommit <- SCoordinator `locally` \unwrap -> do return $ unwrap voteAlice && unwrap voteBob
 
   -- Commit Phase
-  cond (coordinator, canCommit) \case
+  cond (SCoordinator, canCommit) \case
     True -> do
-      aliceBalance' <- alice `locally` \unwrap -> do return $ snd $ validate "alice" (unwrap aliceBalance) (unwrap txa)
-      bobBalance' <- bob `locally` \unwrap -> do return $ snd $ validate "bob" (unwrap bobBalance) (unwrap txb)
+      aliceBalance' <- SAlice `locally` \unwrap -> do return $ snd $ validate "alice" (unwrap aliceBalance) (unwrap txa)
+      bobBalance' <- SBob `locally` \unwrap -> do return $ snd $ validate "bob" (unwrap bobBalance) (unwrap txb)
       return (canCommit, (aliceBalance', bobBalance'))
     False -> do
       return (canCommit, (aliceBalance, bobBalance))
 
 -- | `bank` loops forever and handles transactions.
-bank :: State -> Choreo IO ()
+bank :: State -> Choreo Party IO ()
 bank state = do
-  client `locally` \_ -> do
+  SClient `locally` \_ -> do
     putStrLn "Command? (alice|bob {amount};)+"
-  tx <- (client, \_ -> do { parse <$> getLine }) ~~> coordinator
+  tx <- (SClient, \_ -> do { parse <$> getLine }) ~~> SCoordinator
   (committed, state') <- handleTransaction state tx
-  committed' <- (coordinator, committed) ~> client
-  client `locally` \unwrap -> do
+  committed' <- (SCoordinator, committed) ~> SClient
+  SClient `locally` \unwrap -> do
     putStrLn if unwrap committed' then "Committed" else "Not committed"
-  alice `locally` \unwrap -> do putStrLn ("Alice's balance: " ++ show (unwrap (fst state')))
-  bob `locally` \unwrap -> do putStrLn ("Bob's balance: " ++ show (unwrap (snd state')))
+  SAlice `locally` \unwrap -> do putStrLn ("Alice's balance: " ++ show (unwrap (fst state')))
+  SBob `locally` \unwrap -> do putStrLn ("Bob's balance: " ++ show (unwrap (snd state')))
   bank state' -- repeat
   return ()
 
 -- | `startBank` is a choreography that initializes the states and starts the bank application.
-startBank :: Choreo IO ()
+startBank :: Choreo Party IO ()
 startBank = do
-  aliceBalance <- alice `locally` \_ -> do return 0
-  bobBalance <- bob `locally` \_ -> do return 0
+  aliceBalance <- SAlice `locally` \_ -> do return 0
+  bobBalance <- SBob `locally` \_ -> do return 0
   bank (aliceBalance, bobBalance)
 
 main :: IO ()

@@ -1,33 +1,32 @@
 {-# LANGUAGE BlockArguments #-}
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE DeriveAnyClass #-}
+{-# LANGUAGE ImpredicativeTypes #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TypeFamilies #-}
 
 module Main where
 
-import Choreography (runChoreography)
-import Choreography.Choreo
-import Choreography.Location
-import Choreography.Network.Http
-import Control.Concurrent (threadDelay)
-import Control.Monad
+import Choreography
+import Data.Hashable
 import Data.IORef
-import Data.Map (Map, (!))
+import Data.Map (Map)
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe, isJust)
-import Data.Proxy
-import GHC.IORef (IORef (IORef))
-import GHC.TypeLits (KnownSymbol)
+import Data.Singletons.TH
+import GHC.Generics
 import System.Environment
+import Web.HttpApiData
 
-client :: Proxy "client"
-client = Proxy
+data Party = Client | Primary | Backup
+  deriving (Show, Read, Eq, Generic, Hashable)
 
-primary :: Proxy "primary"
-primary = Proxy
+instance FromHttpApiData Party where parseUrlPiece = defParseUrlPiece
 
-backup :: Proxy "backup"
-backup = Proxy
+instance ToHttpApiData Party where toUrlPiece = defToUrlPiece
+
+genSingletons [''Party]
 
 type State = Map String String
 
@@ -66,33 +65,33 @@ handleRequest request stateRef = case request of
  `a` is a type that represent states across locations
 -}
 type ReplicationStrategy a =
-  Request @ "primary" -> a -> Choreo IO (Response @ "primary")
+  Request @ 'Primary -> a -> Choreo Party IO (Response @ 'Primary)
 
 -- | `nullReplicationStrategy` is a replication strategy that does not replicate the state.
-nullReplicationStrategy :: ReplicationStrategy (IORef State @ "primary")
+nullReplicationStrategy :: ReplicationStrategy (IORef State @ 'Primary)
 nullReplicationStrategy request stateRef = do
-  primary `locally` \unwrap ->
+  SPrimary `locally` \unwrap ->
     handleRequest (unwrap request) (unwrap stateRef)
 
 -- | `primaryBackupReplicationStrategy` is a replication strategy that replicates the state to a backup server.
 primaryBackupReplicationStrategy ::
-  ReplicationStrategy (IORef State @ "primary", IORef State @ "backup")
+  ReplicationStrategy (IORef State @ 'Primary, IORef State @ 'Backup)
 primaryBackupReplicationStrategy request (primaryStateRef, backupStateRef) = do
   -- relay request to backup if it is mutating (= PUT)
-  cond (primary, request) \case
+  cond (SPrimary, request) \case
     Put _ _ -> do
-      request' <- (primary, request) ~> backup
-      ( backup
+      request' <- (SPrimary, request) ~> SBackup
+      ( SBackup
         , \unwrap ->
             handleRequest (unwrap request') (unwrap backupStateRef)
         )
-        ~~> primary
+        ~~> SPrimary
       return ()
     _ -> do
       return ()
 
   -- process request on primary
-  primary `locally` \unwrap ->
+  SPrimary `locally` \unwrap ->
     handleRequest (unwrap request) (unwrap primaryStateRef)
 
 {- | `kvs` is a choreography that processes a single request at the client and returns the response.
@@ -100,59 +99,59 @@ primaryBackupReplicationStrategy request (primaryStateRef, backupStateRef) = do
 -}
 kvs ::
   forall a.
-  Request @ "client" ->
+  Request @ 'Client ->
   a ->
   ReplicationStrategy a ->
-  Choreo IO (Response @ "client")
+  Choreo Party IO (Response @ 'Client)
 kvs request stateRefs replicationStrategy = do
-  request' <- (client, request) ~> primary
+  request' <- (SClient, request) ~> SPrimary
 
   -- call the provided replication strategy
   response <- replicationStrategy request' stateRefs
 
   -- send response to client
-  (primary, response) ~> client
+  (SPrimary, response) ~> SClient
 
 -- | `nullReplicationChoreo` is a choreography that uses `nullReplicationStrategy`.
-nullReplicationChoreo :: Choreo IO ()
+nullReplicationChoreo :: Choreo Party IO ()
 nullReplicationChoreo = do
-  stateRef <- primary `locally` \_ -> newIORef (Map.empty :: State)
+  stateRef <- SPrimary `locally` \_ -> newIORef (Map.empty :: State)
   loop stateRef
   where
-    loop :: IORef State @ "primary" -> Choreo IO ()
+    loop :: IORef State @ 'Primary -> Choreo Party IO ()
     loop stateRef = do
-      request <- client `locally` const readRequest
+      request <- SClient `locally` const readRequest
       response <- kvs request stateRef nullReplicationStrategy
-      client `locally` \unwrap -> do print (unwrap response)
+      SClient `locally` \unwrap -> do print (unwrap response)
       loop stateRef
 
 -- | `primaryBackupChoreo` is a choreography that uses `primaryBackupReplicationStrategy`.
-primaryBackupChoreo :: Choreo IO ()
+primaryBackupChoreo :: Choreo Party IO ()
 primaryBackupChoreo = do
-  primaryStateRef <- primary `locally` \_ -> newIORef (Map.empty :: State)
-  backupStateRef <- backup `locally` \_ -> newIORef (Map.empty :: State)
+  primaryStateRef <- SPrimary `locally` \_ -> newIORef (Map.empty :: State)
+  backupStateRef <- SBackup `locally` \_ -> newIORef (Map.empty :: State)
   loop (primaryStateRef, backupStateRef)
   where
-    loop :: (IORef State @ "primary", IORef State @ "backup") -> Choreo IO ()
+    loop :: (IORef State @ 'Primary, IORef State @ 'Backup) -> Choreo Party IO ()
     loop stateRefs = do
-      request <- client `locally` const readRequest
+      request <- SClient `locally` const readRequest
       response <- kvs request stateRefs primaryBackupReplicationStrategy
-      client `locally` \unwrap -> do putStrLn ("> " ++ show (unwrap response))
+      SClient `locally` \unwrap -> do putStrLn ("> " ++ show (unwrap response))
       loop stateRefs
 
 main :: IO ()
 main = do
   [loc] <- getArgs
   case loc of
-    "client" -> runChoreography config mainChoreo "client"
-    "primary" -> runChoreography config mainChoreo "primary"
-    "backup" -> runChoreography config mainChoreo "backup"
+    "client" -> runChoreography config mainChoreo Client
+    "primary" -> runChoreography config mainChoreo Primary
+    "backup" -> runChoreography config mainChoreo Backup
   return ()
   where
     mainChoreo = primaryBackupChoreo -- or `nullReplicationChoreo`
     config =
       mkHttpConfig
-        [ ("client", ("localhost", 3000))
-        , ("primary", ("localhost", 4000))
-        , ("backup", ("localhost", 5000))
+        [ (Client, ("localhost", 3000))
+        , (Primary, ("localhost", 4000))
+        , (Backup, ("localhost", 5000))
         ]
